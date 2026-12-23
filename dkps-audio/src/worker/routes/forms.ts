@@ -1,0 +1,337 @@
+import { Hono, type Context } from "hono";
+import type { AppEnv } from "../env";
+import { auditStmt, authRequired, csrf, nowIso, requireRole } from "../middleware";
+import {
+  FORM_SELECT, canEdit, canView, isReviewer, computeAir, countWords, findConflicts, formDto, isValidDate, isValidTime,
+  parseFormId, todayVN, type FormRow,
+} from "../lib/forms";
+
+export const forms = new Hono<AppEnv>();
+forms.use("*", csrf, authRequired());
+
+async function readJson(c: Context<AppEnv>): Promise<Record<string, unknown>> {
+  try {
+    const v = await c.req.json();
+    return v && typeof v === "object" ? (v as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
+}
+const str = (v: unknown, max: number) => String(v ?? "").trim().slice(0, max);
+
+async function loadForm(c: Context<AppEnv>, id: string): Promise<FormRow | null> {
+  const seq = parseFormId(id);
+  if (seq === null) return null;
+  return c.env.DB.prepare(`${FORM_SELECT} WHERE f.seq = ?`).bind(seq).first<FormRow>();
+}
+
+// ---- Danh mục dùng chung cho form --------------------------------------------------------
+forms.get("/meta", async (c) => {
+  const [ch, pr] = await c.env.DB.batch([
+    c.env.DB.prepare("SELECT id, code, name, color FROM channels WHERE active = 1 ORDER BY sort_order, id"),
+    c.env.DB.prepare("SELECT id, name, group_name FROM programs WHERE active = 1 ORDER BY name"),
+  ]);
+  return c.json({ channels: ch.results, programs: pr.results });
+});
+
+forms.post("/programs", requireRole("bien_tap_audio"), async (c) => {
+  const me = c.get("user");
+  const name = str((await readJson(c)).name, 120).replace(/\s+/g, " ");
+  if (name.length < 2) return c.json({ error: "Tên chương trình tối thiểu 2 ký tự" }, 400);
+  const dup = await c.env.DB.prepare("SELECT id, active FROM programs WHERE name = ? COLLATE NOCASE").bind(name).first<{ id: number; active: number }>();
+  if (dup) {
+    if (!dup.active) return c.json({ error: "Chương trình này đang bị ẩn, liên hệ admin" }, 409);
+    return c.json({ id: dup.id, name, existed: true });
+  }
+  const r = await c.env.DB.prepare("INSERT INTO programs (name) VALUES (?) RETURNING id").bind(name).first<{ id: number }>();
+  await auditStmt(c.env.DB, me.username, "program_create", "program", String(r?.id), { name }).run();
+  return c.json({ id: r?.id, name }, 201);
+});
+
+// ---- Tạo phiếu: cấp AssetForm ID --------------------------------------------------------
+forms.post("/", requireRole("bien_tap_audio"), async (c) => {
+  const me = c.get("user");
+  const force = (await readJson(c)).force === true;
+
+  if (!force) {
+    // dùng lại phiếu nháp còn trống của chính mình thay vì cấp ID mới
+    const empty = await c.env.DB.prepare(
+      `SELECT f.seq, f.asset_form_id FROM asset_forms f
+        WHERE f.created_by = ? AND f.status = 'nhap' AND f.round = 0 AND f.title = '' AND f.sapo = ''
+          AND f.channel_id IS NULL AND f.program_id IS NULL AND f.air_date IS NULL AND f.air_time IS NULL AND f.radio_no = ''
+          AND NOT EXISTS (SELECT 1 FROM asset_files a WHERE a.asset_seq = f.seq)
+          AND NOT EXISTS (SELECT 1 FROM upload_sessions s WHERE s.asset_seq = f.seq)
+        ORDER BY f.seq DESC LIMIT 1`,
+    )
+      .bind(me.username)
+      .first<{ seq: number; asset_form_id: string }>();
+    if (empty) return c.json({ id: empty.asset_form_id, reused: true });
+  }
+
+  const now = nowIso();
+  const row = await c.env.DB.prepare(
+    "INSERT INTO asset_forms (created_by, created_at, updated_by, updated_at) VALUES (?,?,?,?) RETURNING seq, asset_form_id",
+  )
+    .bind(me.username, now, me.username, now)
+    .first<{ seq: number; asset_form_id: string }>();
+  if (!row) return c.json({ error: "Không tạo được phiếu" }, 500);
+  await auditStmt(c.env.DB, me.username, "form_create", "form", row.asset_form_id).run();
+  return c.json({ id: row.asset_form_id, reused: false }, 201);
+});
+
+// ---- Danh sách ----------------------------------------------------------------------------
+// scope=mine: phiếu của tôi. scope=all (admin / người kiểm duyệt): mọi phiếu trừ nháp của người khác, có lọc + phân trang.
+function listQuery(c: Context<AppEnv>, ownOnly: boolean) {
+  const me = c.get("user");
+  const q = (k: string) => (c.req.query(k) ?? "").trim();
+  const where: string[] = [];
+  const binds: (string | number)[] = [];
+  if (ownOnly) {
+    where.push("f.created_by = ?");
+    binds.push(me.username);
+  } else if (!me.roles.includes("admin")) {
+    where.push("(f.status <> 'nhap' OR f.created_by = ?)");
+    binds.push(me.username);
+  }
+  if (q("status")) { where.push("f.status = ?"); binds.push(q("status")); }
+  if (q("channel")) { where.push("c.code = ?"); binds.push(q("channel")); }
+  if (q("creator")) { where.push("f.created_by = ?"); binds.push(q("creator").toLowerCase()); }
+  if (q("from") && isValidDate(q("from"))) { where.push("f.air_date >= ?"); binds.push(q("from")); }
+  if (q("to") && isValidDate(q("to"))) { where.push("f.air_date <= ?"); binds.push(q("to")); }
+  if (q("q")) {
+    const like = `%${q("q").replace(/[%_\\]/g, (m) => `\\${m}`)}%`;
+    where.push("(f.asset_form_id LIKE ? ESCAPE '\\' OR f.title LIKE ? ESCAPE '\\' OR p.name LIKE ? ESCAPE '\\' OR u.full_name LIKE ? ESCAPE '\\' OR f.radio_no LIKE ? ESCAPE '\\')");
+    binds.push(like, like, like, like, like);
+  }
+  return { sql: where.length ? ` WHERE ${where.join(" AND ")}` : "", binds };
+}
+
+const LIST_FROM = `FROM asset_forms f LEFT JOIN channels c ON c.id = f.channel_id LEFT JOIN programs p ON p.id = f.program_id LEFT JOIN users u ON u.username = f.created_by`;
+
+forms.get("/", async (c) => {
+  const me = c.get("user");
+  const scope = c.req.query("scope") ?? "mine";
+  if (scope !== "mine" && scope !== "all") return c.json({ error: "Tham số không hợp lệ" }, 400);
+  if (scope === "all" && !isReviewer(me)) return c.json({ error: "forbidden" }, 403);
+  const { sql, binds } = listQuery(c, scope === "mine");
+
+  if (scope === "mine") {
+    const { results } = await c.env.DB.prepare(`${FORM_SELECT}${sql} ORDER BY f.seq DESC LIMIT 300`).bind(...binds).all<FormRow>();
+    return c.json({ forms: results.map(formDto) });
+  }
+  const pageSize = Math.min(Math.max(Number(c.req.query("pageSize")) || 20, 1), 100);
+  const page = Math.max(Number(c.req.query("page")) || 1, 1);
+  const [rows, total] = await c.env.DB.batch([
+    c.env.DB.prepare(`${FORM_SELECT}${sql} ORDER BY f.seq DESC LIMIT ? OFFSET ?`).bind(...binds, pageSize, (page - 1) * pageSize),
+    c.env.DB.prepare(`SELECT COUNT(*) AS n ${LIST_FROM}${sql}`).bind(...binds),
+  ]);
+  return c.json({ forms: (rows.results as FormRow[]).map(formDto), total: (total.results[0] as { n: number }).n, page, pageSize });
+});
+
+// Xuất CSV (mở được bằng Excel) theo cùng bộ lọc, tối đa 5000 dòng
+forms.get("/export", async (c) => {
+  const me = c.get("user");
+  if (!isReviewer(me)) return c.json({ error: "forbidden" }, 403);
+  const { sql, binds } = listQuery(c, false);
+  const { results } = await c.env.DB.prepare(`${FORM_SELECT}${sql} ORDER BY f.seq DESC LIMIT 5000`).bind(...binds).all<FormRow>();
+  const label: Record<string, string> = { nhap: "Nháp", cho_duyet: "Chờ duyệt", da_duyet: "Đã duyệt", tra_lai: "Bị trả lại", huy: "Đã hủy" };
+  const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const csvText = (s: string) => (/^[=+\-@]/.test(s) ? `'${s}` : s);
+  const dur = (s: number | null) => (s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "");
+  const lines = [["Mã phiếu", "Kênh", "Chương trình", "Tiêu đề", "Ngày phát sóng", "Số radio", "Giờ bắt đầu", "Giờ kết thúc", "Thời lượng (phút:giây)", "Trạng thái", "Người tạo", "Gửi duyệt lúc (UTC)"].map(esc).join(",")];
+  for (const r of results) {
+    lines.push([r.asset_form_id, r.channel_name, r.program_name, r.title, r.air_date, csvText(r.radio_no), r.air_time, r.air_end?.slice(11, 16), dur(r.duration_sec), label[r.status] ?? r.status, r.creator_name || r.created_by, r.submitted_at].map(esc).join(","));
+  }
+  return new Response("\uFEFF" + lines.join("\r\n"), {
+    headers: {
+      "Content-Type": "text/csv; charset=utf-8",
+      "Content-Disposition": `attachment; filename="phieu-${new Date().toISOString().slice(0, 10)}.csv"`,
+      "Cache-Control": "private, no-store",
+    },
+  });
+});
+
+// ---- Chi tiết -----------------------------------------------------------------------------
+forms.get("/:id", async (c) => {
+  const me = c.get("user");
+  const f = await loadForm(c, c.req.param("id"));
+  if (!f) return c.json({ error: "Không tìm thấy phiếu" }, 404);
+  if (!canView(me, f)) return c.json({ error: "forbidden" }, 403);
+
+  const [files, reviews] = await c.env.DB.batch([
+    c.env.DB.prepare(
+      `SELECT id, kind, version, original_name, size_bytes, duration_sec, uploaded_by, uploaded_at
+         FROM asset_files WHERE asset_seq = ? AND is_current = 1 AND status = 'ready'`,
+    ).bind(f.seq),
+    c.env.DB.prepare(
+      `SELECT r.round, r.slot, r.result, r.reviewer, COALESCE(u.full_name, r.reviewer) AS reviewer_name, r.comment, r.reviewed_at
+         FROM reviews r LEFT JOIN users u ON u.username = r.reviewer WHERE r.asset_seq = ? ORDER BY r.round, r.slot`,
+    ).bind(f.seq),
+  ]);
+  const fileDto = (kind: string) => {
+    const r = (files.results as Record<string, unknown>[]).find((x) => x.kind === kind);
+    return r
+      ? { id: r.id, name: r.original_name, size: r.size_bytes, version: r.version, durationSec: r.duration_sec, uploadedBy: r.uploaded_by, uploadedAt: r.uploaded_at }
+      : null;
+  };
+  let conflicts: unknown[] = [];
+  if (f.channel_id && f.air_start && f.air_end && f.status !== "huy") {
+    conflicts = await findConflicts(c.env.DB, f.channel_id, f.air_start, f.air_end, f.seq);
+  }
+  return c.json({
+    form: {
+      ...formDto(f),
+      canEdit: canEdit(me, f),
+      files: { script: fileDto("script"), tape: fileDto("tape") },
+      reviews: (reviews.results as Record<string, unknown>[]).map((r) => ({
+        round: r.round, slot: r.slot, result: r.result, reviewer: r.reviewer, reviewerName: r.reviewer_name, comment: r.comment, reviewedAt: r.reviewed_at,
+      })),
+    },
+    conflicts,
+  });
+});
+
+// ---- Sửa nội dung phiếu ---------------------------------------------------------------------
+forms.patch("/:id", requireRole("bien_tap_audio"), async (c) => {
+  const me = c.get("user");
+  const f = await loadForm(c, c.req.param("id"));
+  if (!f) return c.json({ error: "Không tìm thấy phiếu" }, 404);
+  if (!canEdit(me, f)) return c.json({ error: "Phiếu đã gửi duyệt hoặc bạn không có quyền sửa" }, 403);
+  const b = await readJson(c);
+
+  const next = {
+    channelId: f.channel_id,
+    programId: f.program_id,
+    title: f.title,
+    sapo: f.sapo,
+    airDate: f.air_date,
+    airTime: f.air_time,
+    radioNo: f.radio_no,
+  };
+  if (b.channelId !== undefined) {
+    const id = b.channelId === null ? null : Number(b.channelId);
+    if (id !== null) {
+      const ok = await c.env.DB.prepare("SELECT 1 FROM channels WHERE id = ? AND active = 1").bind(id).first();
+      if (!ok) return c.json({ error: "Kênh sóng không hợp lệ" }, 400);
+    }
+    next.channelId = id;
+  }
+  if (b.programId !== undefined) {
+    const id = b.programId === null ? null : Number(b.programId);
+    if (id !== null) {
+      const ok = await c.env.DB.prepare("SELECT 1 FROM programs WHERE id = ? AND active = 1").bind(id).first();
+      if (!ok) return c.json({ error: "Chương trình không hợp lệ" }, 400);
+    }
+    next.programId = id;
+  }
+  if (b.title !== undefined) {
+    const t = str(b.title, 400).replace(/\s+/g, " ");
+    if (countWords(t) > 22) return c.json({ error: `Tiêu đề tối đa 22 từ (hiện ${countWords(t)} từ)` }, 400);
+    next.title = t;
+  }
+  if (b.sapo !== undefined) next.sapo = str(b.sapo, 500);
+  if (b.radioNo !== undefined) next.radioNo = str(b.radioNo, 50);
+  if (b.airDate !== undefined) {
+    if (b.airDate === null || b.airDate === "") next.airDate = null;
+    else {
+      const d = str(b.airDate, 10);
+      if (!isValidDate(d)) return c.json({ error: "Ngày phát sóng không hợp lệ" }, 400);
+      if (d !== f.air_date && d < todayVN() && !me.roles.includes("admin")) return c.json({ error: "Không chọn ngày trong quá khứ" }, 400);
+      next.airDate = d;
+    }
+  }
+  if (b.airTime !== undefined) {
+    if (b.airTime === null || b.airTime === "") next.airTime = null;
+    else {
+      const t = str(b.airTime, 5);
+      if (!isValidTime(t)) return c.json({ error: "Giờ bắt đầu không hợp lệ (HH:MM)" }, 400);
+      next.airTime = t;
+    }
+  }
+
+  const air = computeAir(next.airDate, next.airTime, f.duration_sec);
+  // Quy tắc 6(a): không cho lưu giờ làm trùng phiếu đang chiếm giờ
+  let conflicts: Awaited<ReturnType<typeof findConflicts>> = [];
+  if (next.channelId && air.start && air.end) {
+    conflicts = await findConflicts(c.env.DB, next.channelId, air.start, air.end, f.seq);
+    if (conflicts.length) {
+      const timeChanged = next.channelId !== f.channel_id || next.airDate !== f.air_date || next.airTime !== f.air_time;
+      if (timeChanged) {
+        return c.json({ error: "Trùng giờ với phiếu khác cùng kênh, không thể lưu khung giờ này", conflicts }, 409);
+      }
+    }
+  }
+
+  const now = nowIso();
+  await c.env.DB.batch([
+    c.env.DB.prepare(
+      `UPDATE asset_forms SET channel_id = ?, program_id = ?, title = ?, sapo = ?, air_date = ?, air_time = ?,
+              air_start = ?, air_end = ?, radio_no = ?, updated_by = ?, updated_at = ? WHERE seq = ?`,
+    ).bind(next.channelId, next.programId, next.title, next.sapo, next.airDate, next.airTime, air.start, air.end, next.radioNo, me.username, now, f.seq),
+    auditStmt(c.env.DB, me.username, "form_update", "form", f.asset_form_id, { fields: Object.keys(b) }),
+  ]);
+  return c.json({ ok: true, airStart: air.start, airEnd: air.end, conflicts });
+});
+
+// ---- Gửi duyệt ---------------------------------------------------------------------------------
+forms.post("/:id/submit", requireRole("bien_tap_audio"), async (c) => {
+  const me = c.get("user");
+  const f = await loadForm(c, c.req.param("id"));
+  if (!f) return c.json({ error: "Không tìm thấy phiếu" }, 404);
+  if (!canEdit(me, f)) return c.json({ error: "Phiếu đã gửi duyệt hoặc bạn không có quyền" }, 403);
+
+  const missing: string[] = [];
+  if (!f.channel_id) missing.push("Kênh sóng");
+  if (!f.program_id) missing.push("Tên chương trình");
+  if (!f.title) missing.push("Tiêu đề");
+  if (!f.sapo) missing.push("Giới thiệu ngắn");
+  if (!f.air_date) missing.push("Ngày phát sóng");
+  if (!f.air_time) missing.push("Giờ bắt đầu");
+  if (!f.has_script) missing.push("File kịch bản");
+  if (!f.has_tape) missing.push("File tape (mp3)");
+  else if (!f.duration_sec) missing.push("Thời lượng (chưa đọc được từ file mp3)");
+  if (missing.length) return c.json({ error: `Chưa đủ thông tin: ${missing.join(", ")}`, missing }, 400);
+
+  const now = nowIso();
+  // Chặn trùng giờ nguyên tử trong một câu UPDATE (quy tắc 6c)
+  const res = await c.env.DB.batch([
+    c.env.DB.prepare(
+      `UPDATE asset_forms SET status = 'cho_duyet', round = round + 1, submitted_at = ?, updated_by = ?, updated_at = ?
+        WHERE seq = ? AND status IN ('nhap','tra_lai')
+          AND NOT EXISTS (
+            SELECT 1 FROM asset_forms o
+             WHERE o.channel_id = asset_forms.channel_id AND o.seq <> asset_forms.seq AND o.status IN ('cho_duyet','da_duyet')
+               AND o.air_start < asset_forms.air_end AND o.air_end > asset_forms.air_start)`,
+    ).bind(now, me.username, now, f.seq),
+    c.env.DB.prepare(
+      `INSERT INTO reviews (asset_seq, round, slot)
+         SELECT f.seq, f.round, s.slot FROM asset_forms f,
+                (SELECT 'bt_kiem_duyet' AS slot UNION ALL SELECT 'noi_dung' UNION ALL SELECT 'phat_song') s
+          WHERE f.seq = ? AND f.status = 'cho_duyet' AND f.submitted_at = ?`,
+    ).bind(f.seq, now),
+    c.env.DB.prepare(
+      `INSERT INTO audit_log (at, username, action, entity, entity_id, detail_json)
+         SELECT ?, ?, 'form_submit', 'form', f.asset_form_id, '{"round":' || f.round || '}'
+           FROM asset_forms f WHERE f.seq = ? AND f.status = 'cho_duyet' AND f.submitted_at = ?`,
+    ).bind(now, me.username, f.seq, now),
+  ]);
+  if ((res[0].meta.changes ?? 0) === 0) {
+    const conflicts = await findConflicts(c.env.DB, f.channel_id!, f.air_start!, f.air_end!, f.seq);
+    if (conflicts.length) return c.json({ error: "Trùng giờ với phiếu khác cùng kênh, không thể gửi duyệt", conflicts }, 409);
+    return c.json({ error: "Phiếu không còn ở trạng thái có thể gửi duyệt" }, 409);
+  }
+  return c.json({ ok: true });
+});
+
+// ---- Hủy phiếu (không xóa, ID không tái sử dụng) -------------------------------------------------
+forms.post("/:id/cancel", requireRole("bien_tap_audio"), async (c) => {
+  const me = c.get("user");
+  const f = await loadForm(c, c.req.param("id"));
+  if (!f) return c.json({ error: "Không tìm thấy phiếu" }, 404);
+  if (!canEdit(me, f)) return c.json({ error: "Chỉ hủy được phiếu nháp hoặc phiếu bị trả lại của bạn" }, 403);
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE asset_forms SET status = 'huy', updated_by = ?, updated_at = ? WHERE seq = ? AND status IN ('nhap','tra_lai')").bind(me.username, nowIso(), f.seq),
+    auditStmt(c.env.DB, me.username, "form_cancel", "form", f.asset_form_id),
+  ]);
+  return c.json({ ok: true });
+});

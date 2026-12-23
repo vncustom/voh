@@ -1,0 +1,76 @@
+import { useState } from "react";
+import { Link, Outlet, useLocation } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { Badge, Button, Dropdown, Layout, Menu, Space, Typography } from "antd";
+import { AppstoreOutlined, HistoryOutlined, ProfileOutlined, CalendarOutlined, CloudUploadOutlined, DatabaseOutlined, FileTextOutlined, SafetyCertificateOutlined, TeamOutlined, UserOutlined } from "@ant-design/icons";
+import { useAuth } from "./auth";
+import { ROLE_LABEL, api } from "./api";
+
+const { Header, Sider, Content } = Layout;
+
+export default function Shell() {
+  const { user, has, logout } = useAuth();
+  const loc = useLocation();
+  const [collapsed, setCollapsed] = useState(false);
+
+  const canReview = has("bien_tap_kiem_duyet", "kiem_duyet_noi_dung", "kiem_duyet_phat_song");
+  const pending = useQuery({
+    queryKey: ["review", "count"],
+    queryFn: () => api<{ count: number }>("/api/review/count"),
+    enabled: canReview,
+    refetchInterval: 60_000,
+  });
+
+  const items = [
+    has("bien_tap_audio") && { key: "/upload/new", icon: <CloudUploadOutlined />, label: <Link to="/upload/new">Upload</Link> },
+    has("bien_tap_audio") && { key: "/upload/mine", icon: <FileTextOutlined />, label: <Link to="/upload/mine">Phiếu của tôi</Link> },
+    has("bien_tap_kiem_duyet", "kiem_duyet_noi_dung", "kiem_duyet_phat_song") && {
+      key: "/review",
+      icon: <SafetyCertificateOutlined />,
+      label: <Link to="/review">Kiểm duyệt <Badge count={pending.data?.count ?? 0} size="small" /></Link>,
+    },
+    { key: "/schedule", icon: <CalendarOutlined />, label: <Link to="/schedule">Lịch phát sóng</Link> },
+    canReview && { key: "/forms", icon: <ProfileOutlined />, label: <Link to="/forms">Quản lý phiếu</Link> },
+    has() && { key: "/catalog", icon: <AppstoreOutlined />, label: <Link to="/catalog">Danh mục</Link> },
+    has() && { key: "/storage", icon: <DatabaseOutlined />, label: <Link to="/storage">Storage</Link> },
+    has() && { key: "/audit", icon: <HistoryOutlined />, label: <Link to="/audit">Nhật ký</Link> },
+    has() && { key: "/users", icon: <TeamOutlined />, label: <Link to="/users">Người dùng</Link> },
+  ].filter(Boolean) as { key: string }[];
+  // has() không có vai trò: chỉ true với admin
+  const selected = loc.pathname === "/upload/mine" ? "/upload/mine" : loc.pathname.startsWith("/upload") ? "/upload/new" : items.find((i) => loc.pathname.startsWith(i.key))?.key;
+
+  return (
+    <Layout style={{ minHeight: "100vh" }}>
+      <Sider collapsible collapsed={collapsed} onCollapse={setCollapsed} theme="light" width={220} style={{ borderRight: "1px solid #f0f0f0" }}>
+        <div style={{ height: 56, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 600, color: "#1677ff" }}>
+          {collapsed ? "DKPS" : "ĐK Phát sóng Audio"}
+        </div>
+        <Menu mode="inline" selectedKeys={selected ? [selected] : []} items={items as never} />
+      </Sider>
+      <Layout>
+        <Header style={{ background: "#fff", borderBottom: "1px solid #f0f0f0", display: "flex", justifyContent: "flex-end", alignItems: "center", padding: "0 16px" }}>
+          <Dropdown
+            menu={{
+              items: [
+                { key: "pw", label: <Link to="/account">Đổi mật khẩu</Link> },
+                { key: "out", label: "Đăng xuất", onClick: () => void logout() },
+              ],
+            }}
+          >
+            <Button type="text" icon={<UserOutlined />}>
+              <Space size={6}>
+                <span>{user?.fullName || user?.username}</span>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  {user?.roles.map((r) => ROLE_LABEL[r]).join(", ")}
+                </Typography.Text>
+              </Space>
+            </Button>
+          </Dropdown>
+        </Header>
+        <Content style={{ margin: 16, padding: 16, background: "#fff", borderRadius: 8 }}>
+          <Outlet />
+        </Content>
+      </Layout>
+    </Layout>
+  );
+}

@@ -1,0 +1,43 @@
+{
+  "name": "dkps-audio",
+  "private": true,
+  "version": "0.0.1",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "deploy": "vite build && wrangler deploy",
+    "typecheck": "tsc -p tsconfig.worker.json --noEmit && tsc -p tsconfig.web.json --noEmit",
+    "db:migrate:local": "wrangler d1 migrations apply dkps-audio --local",
+    "db:migrate:remote": "wrangler d1 migrations apply dkps-audio --remote",
+    "db:backup": "node scripts/backup-d1.mjs",
+    "smoke": "node scripts/smoke.mjs",
+    "cf-typegen": "wrangler types"
+  },
+  "dependencies": {
+    "@fullcalendar/core": "^6.1.22",
+    "@fullcalendar/daygrid": "^6.1.22",
+    "@fullcalendar/interaction": "^6.1.22",
+    "@fullcalendar/list": "^6.1.22",
+    "@fullcalendar/react": "^6.1.22",
+    "@fullcalendar/timegrid": "^6.1.22",
+    "@tanstack/react-query": "^5.108.9",
+    "antd": "^6.7.4",
+    "dayjs": "^1.11.23",
+    "hono": "^5.0.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router-dom": "^7.18.8"
+  },
+  "devDependencies": {
+    "@cloudflare/vite-plugin": "^1.72.3",
+    "@cloudflare/workers-types": "^5.20261217.1",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^5.2.0",
+    "typescript": "^7.1.2",
+    "vite": "^7.3.8",
+    "wrangler": "^4.172.1"
+  }
+}

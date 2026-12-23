@@ -1,0 +1,145 @@
+# Tài liệu vận hành — Đăng ký phát sóng Audio
+
+Ứng dụng chạy hoàn toàn trên Cloudflare (Worker + D1) và lưu file mp3 / kịch bản vào Dropbox cá nhân của bạn.
+Tài liệu này dành cho người quản trị (`lyhan`). Cài đặt ban đầu xem `README.md`.
+
+## 1. Tổng quan nhanh
+
+| Thành phần | Ở đâu | Ghi chú |
+|---|---|---|
+| Web + API | Cloudflare Worker `dkps-audio` | địa chỉ `https://dkps-audio.<tài-khoản>.workers.dev` |
+| Cơ sở dữ liệu | Cloudflare D1 `dkps-audio` | phiếu, user, kết quả duyệt, nhật ký |
+| File mp3 / kịch bản | Dropbox, thư mục `Apps/<tên app>/A<số>/` | mỗi lần upload lại là một phiên bản mới |
+| Sao lưu JSON | Dropbox, thư mục `Apps/<tên app>/_backup/` | tự động 01:00 mỗi ngày, giữ 14 bản |
+
+### Các secret trên Cloudflare (đặt bằng `npx wrangler secret put <TÊN>`)
+| Secret | Dùng để |
+|---|---|
+| `SESSION_SECRET` | ký phiên đăng nhập. Đổi giá trị = mọi người phải đăng nhập lại |
+| `DEFAULT_PASSWORD` | mật khẩu mặc định cho user mới/được reset (bị buộc đổi ngay lần đầu) |
+| `PASSWORD_PEPPER` | trộn vào mật khẩu trước khi băm. **Đặt một lần rồi không đổi**: đổi hoặc xóa là mọi mật khẩu riêng hết dùng được, phải reset |
+| `DROPBOX_APP_KEY`, `DROPBOX_APP_SECRET`, `DROPBOX_REFRESH_TOKEN` | kết nối Dropbox |
+| `SPIKE_KEY` | chỉ cho trang thử nghiệm M0 `/spike`. **Nên xóa** sau khi upload đã chạy ổn (mục 6) |
+
+Không bao giờ gửi các giá trị này qua chat/email, không đưa vào git.
+
+## 2. Triển khai bản mới
+
+```powershell
+cd D:\Kythuat\voh\dkps-audio
+npm run typecheck
+npm run db:migrate:remote      # chỉ khi có file mới trong thư mục migrations/
+npm run deploy
+node scripts/smoke.mjs https://dkps-audio.<tài-khoản>.workers.dev
+```
+
+`smoke` kiểm tra nhanh (không cần đăng nhập): API/D1 chạy, các đường dẫn bảo vệ trả 401, header bảo mật, SPA tải được.
+Nếu có dòng `LỖI`, đừng thông báo cho người dùng vội; xem mục 7.
+
+Secret `PASSWORD_PEPPER` (chỉ đặt một lần, sinh ngẫu nhiên, không cần nhìn thấy):
+
+```powershell
+node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))" | npx wrangler secret put PASSWORD_PEPPER
+```
+
+Quay lại bản trước nếu bản mới lỗi: Cloudflare Dashboard → Workers & Pages → `dkps-audio` → **Deployments** → chọn bản cũ → **Rollback**.
+(Rollback không hoàn tác migration D1; vì vậy migration luôn chỉ thêm cột/bảng, không xóa.)
+
+## 3. Quản lý người dùng
+
+- Trang **Người dùng**: thêm, sửa, khóa, reset mật khẩu, import CSV, gán vai trò hàng loạt.
+- Reset mật khẩu → user về mật khẩu mặc định và phải đổi ở lần đăng nhập kế.
+- Admin quên mật khẩu: `node scripts/set-password.mjs` (đặt thẳng vào D1).
+- Admin của app là các user trong biến `ADMIN_USERS` (file `wrangler.jsonc`), hiện là `lyhan`. Thêm admin: sửa biến rồi deploy.
+- Khuyến nghị: mỗi người đúng một vai trò duyệt; admin cũng duyệt được cả 3 suất khi cần.
+- Đăng nhập sai 5 lần → khóa 15 phút. Muốn mở sớm: **Reset MK** cho user đó.
+
+## 4. Sao lưu và khôi phục
+
+Có **3 lớp**, từ dễ đến đầy đủ:
+
+1. **Bản sao lưu JSON hằng ngày lên Dropbox** (tự động). Xem trạng thái ở trang **Storage → Sao lưu dữ liệu**; có nút *Sao lưu ngay*.
+   Không chứa mật khẩu. Dùng để tra cứu hoặc dựng lại dữ liệu nghiệp vụ khi mất D1.
+2. **D1 Time Travel** (Cloudflare giữ lịch sử, khôi phục về bất kỳ thời điểm nào trong 30 ngày với gói Paid, 7 ngày với Free):
+   ```powershell
+   npx wrangler d1 time-travel info dkps-audio
+   npx wrangler d1 time-travel restore dkps-audio --timestamp=2026-12-25T08:00:00Z
+   ```
+   Đây là cách chính khi lỡ xóa/sửa nhầm dữ liệu. **Thao tác này ghi đè dữ liệu hiện tại** — chạy `info` trước và ghi lại mã bookmark hiện tại để quay lại nếu cần.
+3. **Xuất toàn bộ D1 ra file** (làm trước các thay đổi lớn, hoặc mỗi tháng một lần):
+   ```powershell
+   npm run db:backup
+   ```
+   File nằm trong `backup/` (có dữ liệu cá nhân và mã băm mật khẩu — cất kỹ, không đưa lên git).
+
+File mp3/kịch bản không cần sao lưu riêng vì đã nằm trên Dropbox. Hãy bật lịch sử phiên bản Dropbox (mặc định 30 ngày) và đừng xóa thư mục `Apps/<tên app>` bằng tay.
+
+## 5. Dropbox
+
+- Trang **Storage**: trạng thái kết nối, dung lượng, nút **Thử ghi / đọc**. Cảnh báo khi còn dưới 10%.
+- Dung lượng: 1 giờ mp3 128 kbps ≈ 58 MB; 320 kbps ≈ 144 MB. Gói miễn phí 2 GB chỉ đủ khoảng vài chục giờ — nên dùng gói trả phí.
+- Mất kết nối / "invalid_grant" (refresh token bị thu hồi hoặc đổi mật khẩu Dropbox):
+  ```powershell
+  node scripts/dropbox-auth.mjs                      # lấy refresh token mới (làm trên máy bạn)
+  npx wrangler secret put DROPBOX_REFRESH_TOKEN      # dán token mới, không gửi qua chat
+  ```
+  Rồi vào trang Storage bấm *Thử ghi / đọc*.
+- Dọn file cũ: mỗi lần upload lại tạo bản mới (`v2`, `v3`…), bản cũ vẫn còn. Có thể xóa thủ công các thư mục `A<số>` của phiếu đã hủy trên Dropbox; **không xóa** file của phiếu đang dùng (người dùng sẽ không nghe/tải được).
+
+## 6. Bảo mật
+
+- Toàn bộ trang và API dùng HTTPS; có sẵn các header chống nhúng iframe, chống đoán kiểu file, CSP, HSTS (`public/_headers` và Worker).
+- Mật khẩu băm PBKDF2-SHA256 10.000 vòng (vừa gói Free) cộng thêm pepper nằm ngoài database; hash cũ tự nâng lên khi user đăng nhập đúng. Phiên đăng nhập là cookie HttpOnly, hết hạn 7 ngày và bị hủy khi đổi/reset mật khẩu hoặc khóa user.
+- **Upload gửi thẳng từ trình duyệt lên Dropbox** (Worker chỉ mở phiên và chốt file). Trình duyệt nhận một token tạm (khoảng 4 giờ) chỉ có quyền
+  `files.content.write` (Dropbox tự kèm `files.metadata.read`, tức xem được tên và dung lượng file): không đọc được nội dung file, nhưng người đã đăng nhập với quyền upload, nếu cố ý lấy token bằng công cụ của trình duyệt, có thể xóa hoặc
+  ghi đè file trong `Apps/<tên app>` (kể cả `_backup`). Mỗi lần cấp token đều ghi **Nhật ký** (`upload_token`). Khi nghi ngờ: khôi phục bằng lịch sử
+  phiên bản / file đã xóa của Dropbox và khóa tài khoản đó.
+- **Gỡ trang thử nghiệm M0** (khi upload thật đã ổn): `npx wrangler secret delete SPIKE_KEY`. Khi không còn secret, mọi đường dẫn `/api/spike/*` trả 403.
+  (Có thể xóa hẳn mã spike ở lần dọn code sau.)
+- **Mật khẩu mặc định dùng chung** là điểm yếu lớn nhất trên internet công khai: ai biết nó và biết tên đăng nhập của user chưa đổi mật khẩu sẽ vào được.
+  Hạn chế: chọn mật khẩu mặc định dài, không dùng lại giá trị của hệ thống khác; yêu cầu mọi người đăng nhập đổi mật khẩu ngay sau khi tạo;
+  trang Người dùng cột *Mật khẩu* hiển thị **Chờ đổi** cho user chưa đổi — nhắc hoặc khóa những tài khoản không dùng.
+- Muốn chỉ cho người trong cơ quan truy cập: bật **Cloudflare Access** (Zero Trust → Access → Applications → Self-hosted, chính sách theo email/IP). Làm việc này cho cả địa chỉ web, nhưng người đi ngoài vẫn đăng nhập được bằng email của họ.
+
+## 7. Xử lý sự cố
+
+| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+|---|---|---|
+| Mọi người bị đăng xuất liên tục | `SESSION_SECRET` bị đổi | đặt lại và thông báo đăng nhập lại |
+| Đăng nhập báo lỗi 1102 / "exceeded CPU" | tài khoản còn mã băm cũ 100.000 vòng, vượt gói Free (10 ms) | **Reset MK** cho user đó; admin chạy `node scripts/set-password.mjs` |
+| Upload báo "Mất kết nối tới Dropbox" | mạng cơ quan chặn `content.dropboxapi.com` hoặc mạng yếu | thử mở dropbox.com trên cùng máy; bấm **Tiếp tục** |
+| Bản xem trước kịch bản báo không tạo được | file Word hỏng hoặc có mật khẩu | bấm **Tải về** để mở bằng Word |
+| Upload báo "Kho lưu trữ Dropbox đang gặp lỗi" | token Dropbox hỏng hoặc hết dung lượng | trang Storage → *Thử ghi / đọc*, xem mục 5 |
+| Upload 500 MB hay đứt | mạng yếu | bấm **Tiếp tục** — hệ thống gửi tiếp từ chỗ đã nhận, không phải làm lại |
+| Phiếu báo trùng giờ nhưng không thấy phiếu kia | phiếu kia đã duyệt/đang chờ duyệt ở kênh đó | mở **Quản lý phiếu**, lọc theo kênh và ngày; admin dùng *Mở lại phiếu* nếu cần đổi giờ |
+| Muốn sửa phiếu đã gửi duyệt/đã duyệt | khóa sửa | admin vào trang duyệt của phiếu → **Mở lại phiếu** (cần ghi lý do, lưu vào nhật ký) |
+| "Phiếu đã có người duyệt" | hai người duyệt cùng suất | bình thường: chỉ người bấm trước được tính |
+| Muốn biết ai làm gì | — | trang **Nhật ký** (lọc theo người, hành động, mã phiếu) |
+| Xem log lỗi thời gian thực | — | `npx wrangler tail --format pretty` |
+
+Thông số cần theo dõi: Cloudflare Dashboard → Workers & Pages → `dkps-audio` → Metrics (lỗi, CPU time) và Observability (log).
+
+## 8. Gắn tên miền riêng (tùy chọn)
+
+Yêu cầu: tên miền đã thêm vào Cloudflare (DNS do Cloudflare quản lý).
+Dashboard → Workers & Pages → `dkps-audio` → **Settings → Domains & Routes → Add → Custom domain** → nhập vd `radio.ten-mien-cua-ban.vn`.
+Cloudflare tự cấp chứng chỉ HTTPS. Sau đó có thể tắt địa chỉ `workers.dev` ở cùng màn hình. Cookie đăng nhập gắn theo tên miền nên mọi người sẽ phải đăng nhập lại một lần.
+
+## 9. Giới hạn đã biết
+
+- Sóng âm do trình duyệt vẽ sau khi upload; nếu đóng trang trước khi vẽ xong, hoặc file upload từ trước, bấm **Vẽ sóng âm** (phải tải cả file một lần).
+- Khung xem kịch bản dùng trình đọc PDF của trình duyệt; trên điện thoại có thể không hiện, dùng **Mở tab mới** hoặc **Tải về**.
+- Thời lượng mp3 do trình duyệt đọc; file VBR không có header chuẩn có thể lệch vài giây.
+- Lý do khi admin *Mở lại phiếu* chỉ ghi vào nhật ký, biên tập chưa thấy trên phiếu.
+- Tìm kiếm không bỏ dấu tiếng Việt (gõ "Tư vấn", không phải "Tu van").
+- Chưa có thông báo email/chat khi có phiếu mới: người duyệt thấy số phiếu chờ trên menu **Kiểm duyệt**.
+- Chưa có đăng nhập một lần (SSO) với hệ thống HTV. Worker trên Cloudflare không truy cập được máy chủ SSO nằm trong mạng nội bộ; nếu muốn, cần máy chủ SSO có địa chỉ công khai và cung cấp khóa JWT.
+
+## 10. Hướng dẫn nhanh cho từng vai trò
+
+**Biên tập audio:** bấm **Upload** (hệ thống cấp mã `A<số>`) → điền kênh, chương trình, tiêu đề (≤ 22 từ), giới thiệu, ngày, giờ → upload kịch bản `.doc/.docx` và file `.mp3` (thời lượng tự điền) → **Gửi duyệt**.
+Phiếu bị trả lại sẽ có nhận xét màu đỏ ở đầu phiếu: sửa rồi gửi lại, cả 3 người duyệt lại từ đầu.
+
+**Người kiểm duyệt (3 suất: biên tập kiểm duyệt, nội dung, phát sóng):** menu **Kiểm duyệt** → mở phiếu, nghe mp3, đọc kịch bản → **Đạt** hoặc **Không đạt** (bắt buộc nhận xét). Một suất Không đạt là phiếu bị trả lại ngay. Kết quả không sửa lại được.
+
+**Mọi người:** **Lịch phát sóng** xem theo tuần/ngày/lịch biểu và theo kênh; bấm vào chương trình để xem chi tiết, nghe và tải mp3 (khi được phép).

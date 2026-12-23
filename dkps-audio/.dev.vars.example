@@ -1,0 +1,9 @@
+# Copy to .dev.vars for local `npm run dev` (never commit .dev.vars)
+# Lưu ý: không dùng ký tự # trong giá trị (dotenv coi là ghi chú)
+SESSION_SECRET=chuoi-ngau-nhien-dai-it-nhat-32-ky-tu
+DEFAULT_PASSWORD=MatKhauMacDinhCucBo2026
+PASSWORD_PEPPER=chuoi-ngau-nhien-khac-voi-session-secret
+SPIKE_KEY=change-me
+DROPBOX_APP_KEY=
+DROPBOX_APP_SECRET=
+DROPBOX_REFRESH_TOKEN=

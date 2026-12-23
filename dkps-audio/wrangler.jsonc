@@ -1,0 +1,24 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "dkps-audio",
+  "main": "src/worker/index.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "dkps-audio",
+      "database_id": "27478a2a-8f1a-42dd-8a6e-bc894fb17169",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "ADMIN_USERS": "lyhan"
+  },
+  "triggers": { "crons": ["0 18 * * *"] },
+  "observability": { "enabled": true }
+}

@@ -9,6 +9,7 @@
 
 - **Trường mới** `AssetForm ID` và `Title Etere` (text; cột `etere_asset_id`, `etere_title`): chỉ vai trò `mod` (hoặc admin) nhập, người tạo phiếu không nhập được. Mã `A<n>` vẫn là **mã phiếu** của app.
 - **Tên file sau upload:** `<tên gốc không dấu>_<mã kênh>_<yyyymmddHHMMSS giờ VN>.<đuôi>`; phải chọn kênh trước khi upload, đổi kênh thì đổi tên file.
+- **Lưu file:** Dropbox `/<năm>/<tháng>/<ngày>/<tên file>` (ngày upload); upload lại chỉ giữ bản cuối; đã gửi duyệt thì không thay file.
 - **Duyệt:** vẫn 3 suất song song, nhưng là *Duyệt nội dung* (Ban phụ trách cùng đơn vị người tạo), *Kiểm tra phát sóng* (nhân viên Ban CT), *Duyệt phát sóng* (Ban phụ trách Ban CT). Quyền duyệt suy ra từ `ds_ban` + `ds_vai_tro`, bỏ 3 vai trò duyệt cũ. Chi tiết: `dkps-audio/docs/van-hanh.md`.
 
 ---

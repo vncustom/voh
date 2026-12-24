@@ -282,11 +282,12 @@ forms.patch("/:id", requireRole("bien_tap_audio"), async (c) => {
       if (!ch) return c.json({ error: "Phiếu đã có file nên không được bỏ trống kênh sóng" }, 400);
       for (const file of files) {
         const name = suffixedName(file.original_name, ch.code, file.uploaded_at);
-        const path = `/${f.asset_form_id}/${name}`;
+        const path = `${file.dropbox_path.slice(0, file.dropbox_path.lastIndexOf("/"))}/${name}`;
         if (path.toLowerCase() === file.dropbox_path.toLowerCase()) continue;
         const moved = await dropbox.move(c.env, file.dropbox_path, path);
         // ghi ngay từng file để CSDL luôn khớp Dropbox nếu file sau bị lỗi
-        await c.env.DB.prepare("UPDATE asset_files SET dropbox_path = ?, file_name = ? WHERE id = ?").bind(moved.metadata.path_display || path, name, file.id).run();
+        const stored = moved.metadata.path_display || path;
+        await c.env.DB.prepare("UPDATE asset_files SET dropbox_path = ?, file_name = ? WHERE id = ?").bind(stored, stored.slice(stored.lastIndexOf("/") + 1), file.id).run();
       }
     }
   }

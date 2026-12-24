@@ -9,7 +9,7 @@ Tài liệu này dành cho người quản trị (`lyhan`). Cài đặt ban đ�
 |---|---|---|
 | Web + API | Cloudflare Worker `dkps-audio` | địa chỉ `https://dkps-audio.<tài-khoản>.workers.dev` |
 | Cơ sở dữ liệu | Cloudflare D1 `dkps-audio` | phiếu, user, kết quả duyệt, nhật ký |
-| File mp3 / kịch bản | Dropbox, thư mục `Apps/<tên app>/A<số>/` | mỗi lần upload lại là một phiên bản mới |
+| File mp3 / kịch bản | Dropbox, thư mục `Apps/<tên app>/<năm>/<tháng>/<ngày>/` (ngày upload, giờ Việt Nam) | upload lại chỉ giữ bản cuối, bản trước bị xóa |
 | Sao lưu JSON | Dropbox, thư mục `Apps/<tên app>/_backup/` | tự động 01:00 mỗi ngày, giữ 14 bản |
 
 ### Các secret trên Cloudflare (đặt bằng `npx wrangler secret put <TÊN>`)
@@ -116,7 +116,10 @@ File mp3/kịch bản không cần sao lưu riêng vì đã nằm trên Dropbox.
   npx wrangler secret put DROPBOX_REFRESH_TOKEN      # dán token mới, không gửi qua chat
   ```
   Rồi vào trang Storage bấm *Thử ghi / đọc*.
-- Dọn file cũ: mỗi lần upload lại tạo bản mới (`v2`, `v3`…), bản cũ vẫn còn. Có thể xóa thủ công các thư mục `A<số>` của phiếu đã hủy trên Dropbox; **không xóa** file của phiếu đang dùng (người dùng sẽ không nghe/tải được).
+- Mỗi phiếu chỉ giữ 1 file mp3 và 1 kịch bản: upload lại là xóa bản trước. Sau khi gửi duyệt không thay file được (trừ khi phiếu bị trả lại hoặc admin mở lại).
+- File của phiếu đã hủy vẫn còn trên Dropbox. **Không xóa tay** file trong thư mục ngày nếu chưa chắc nó thuộc phiếu đã hủy (người dùng sẽ không nghe/tải được).
+- Lỡ thay nhầm: khôi phục file đã xóa trên web Dropbox (mục *Deleted files*, gói miễn phí giữ 30 ngày).
+- Dọn dữ liệu thử trước khi chạy thật: xem [chuyen-production.md](chuyen-production.md).
 
 ## 6. Bảo mật
 

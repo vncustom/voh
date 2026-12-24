@@ -83,6 +83,11 @@ export function safeFileName(name: string): string {
   return base || "file";
 }
 
+/** Thư mục lưu trên Dropbox theo ngày upload (giờ VN): /2026/12/24 */
+export function dayFolder(uploadedAtIso: string): string {
+  return `/${new Date(Date.parse(uploadedAtIso) + 7 * 3600_000).toISOString().slice(0, 10).replace(/-/g, "/")}`;
+}
+
 /** Tên file sau upload: <tên gốc không dấu>_<mã kênh thường, vd fm999>_<yyyymmddHHMMSS giờ VN>.<đuôi> */
 export function suffixedName(original: string, channelCode: string, uploadedAtIso: string): string {
   const dot = original.lastIndexOf(".");

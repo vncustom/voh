@@ -258,7 +258,7 @@ export default function UploadForm() {
 
       <Card title="2. Upload file vào phiếu">
         <div style={{ display: "grid", gap: 24 }}>
-          {editable && <Typography.Text type="secondary">Tên file sau khi upload được tự gắn thêm _kênh_ngàygiờ, ví dụ tenchuongtrinh_fm999_20261217104810.mp3</Typography.Text>}
+          {editable && <Typography.Text type="secondary">Tên file sau khi upload được tự gắn thêm _kênh_ngàygiờ, ví dụ tenchuongtrinh_fm999_20261217104810.mp3. Thay file khác thì file cũ bị xóa.</Typography.Text>}
           <FileSlot
             kind="script" title="File kịch bản (.doc, .docx — tối đa 5 MB)" accept=".doc,.docx" formId={f.id}
             current={f.files.script} editable={editable} beforeUpload={beforeUpload} onDone={async (r) => { setConflicts(r.conflicts); await refresh(); }}

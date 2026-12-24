@@ -114,7 +114,7 @@ export const dropbox = {
   metadata: (env: DropboxEnv, path: string) => rpc<FileMeta>(env, "/files/get_metadata", { path }),
 
   move: (env: DropboxEnv, from: string, to: string) =>
-    rpc<{ metadata: FileMeta }>(env, "/files/move_v2", { from_path: from, to_path: to, autorename: false }),
+    rpc<{ metadata: FileMeta }>(env, "/files/move_v2", { from_path: from, to_path: to, autorename: true }),
 
   delete: (env: DropboxEnv, path: string) => rpc<unknown>(env, "/files/delete_v2", { path }),
 
@@ -162,7 +162,7 @@ export const dropbox = {
     contentCall<FileMeta>(
       env,
       "/files/upload_session/finish",
-      { cursor: { session_id: sessionId, offset }, commit: { path, mode: "add", autorename: false, mute: true } },
+      { cursor: { session_id: sessionId, offset }, commit: { path, mode: "add", autorename: true, mute: true } },
       null,
     ),
 };

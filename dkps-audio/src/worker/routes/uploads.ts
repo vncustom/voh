@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import type { AppEnv } from "../env";
 import { DropboxError, dropbox, getUploadToken } from "../storage/dropbox";
 import { auditStmt, authRequired, csrf, nowIso, requireRole } from "../middleware";
-import { FORM_SELECT, canEdit, canView, computeAir, isReviewer, findConflicts, parseFormId, safeFileName, suffixedName, type FormRow } from "../lib/forms";
+import { FORM_SELECT, canEdit, canView, computeAir, dayFolder, isReviewer, findConflicts, parseFormId, safeFileName, suffixedName, type FormRow } from "../lib/forms";
 
 // ---- Upload theo khúc (resumable): trình duyệt gửi THẲNG lên Dropbox upload session -----------------
 // Worker chỉ mở phiên, cấp token ghi tạm và chốt file; dữ liệu file không đi qua Worker.
@@ -93,6 +93,24 @@ function validSignature(kind: "script" | "tape", name: string, b: Uint8Array): b
   return b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0; // OLE2
 }
 
+/** Chỉ giữ bản cuối: xóa các bản trước trên Dropbox rồi bỏ dòng trong CSDL. Xóa lỗi thì giữ dòng để lần upload sau dọn tiếp. */
+async function removeOldVersions(env: AppEnv["Bindings"], seq: number, kind: string) {
+  const { results } = await env.DB.prepare("SELECT id, dropbox_path FROM asset_files WHERE asset_seq = ? AND kind = ? AND is_current = 0")
+    .bind(seq, kind)
+    .all<{ id: number; dropbox_path: string }>();
+  for (const old of results) {
+    try {
+      await dropbox.delete(env, old.dropbox_path);
+    } catch (e) {
+      if (!(e instanceof DropboxError && e.body.includes("not_found"))) {
+        console.error("không xóa được bản cũ", old.dropbox_path, e);
+        continue;
+      }
+    }
+    await env.DB.prepare("DELETE FROM asset_files WHERE id = ? AND is_current = 0").bind(old.id).run();
+  }
+}
+
 uploads.post("/:uploadId/finish", async (c) => {
   const me = c.get("user");
   const s = await getSession(c);
@@ -116,8 +134,7 @@ uploads.post("/:uploadId/finish", async (c) => {
     .first<{ v: number }>();
   const version = (last?.v ?? 0) + 1;
   const now = nowIso();
-  const fileName = suffixedName(s.original_name, f.channel_code, now);
-  const path = `/${f.asset_form_id}/${fileName}`;
+  const path = `${dayFolder(now)}/${suffixedName(s.original_name, f.channel_code, now)}`;
 
   let meta: Awaited<ReturnType<typeof dropbox.sessionFinish>>;
   try {
@@ -130,6 +147,8 @@ uploads.post("/:uploadId/finish", async (c) => {
     throw e;
   }
   const storedPath = meta.path_display || path;
+  // trùng tên trong cùng thư mục ngày thì Dropbox tự thêm " (1)"
+  const fileName = storedPath.slice(storedPath.lastIndexOf("/") + 1);
 
   // Kiểm tra chéo: dung lượng và chữ ký file đọc lại từ Dropbox (không tin hoàn toàn client)
   let problem = "";
@@ -147,24 +166,31 @@ uploads.post("/:uploadId/finish", async (c) => {
   }
 
   const air = s.kind === "tape" ? computeAir(f.air_date, f.air_time, durationSec) : { start: f.air_start, end: f.air_end };
+  // Ghi nhận chỉ khi phiếu vẫn còn sửa được: nếu vừa được gửi duyệt trong lúc upload thì file đã gắn phải giữ nguyên
+  const editableSql = "EXISTS (SELECT 1 FROM asset_forms WHERE seq = ? AND status IN ('nhap','tra_lai'))";
   const stmts = [
-    c.env.DB.prepare("UPDATE asset_files SET is_current = 0 WHERE asset_seq = ? AND kind = ?").bind(s.asset_seq, s.kind),
+    c.env.DB.prepare(`UPDATE asset_files SET is_current = 0 WHERE asset_seq = ? AND kind = ? AND ${editableSql}`).bind(s.asset_seq, s.kind, s.asset_seq),
     c.env.DB.prepare(
       `INSERT INTO asset_files (asset_seq, kind, version, original_name, file_name, dropbox_path, size_bytes, dropbox_content_hash, duration_sec, status, is_current, uploaded_by, uploaded_at)
-       VALUES (?,?,?,?,?,?,?,?,?, 'ready', 1, ?, ?)`,
-    ).bind(s.asset_seq, s.kind, version, s.original_name, fileName, storedPath, meta.size, meta.content_hash ?? "", durationSec, me.username, now),
+       SELECT ?,?,?,?,?,?,?,?,?, 'ready', 1, ?, ? WHERE ${editableSql}`,
+    ).bind(s.asset_seq, s.kind, version, s.original_name, fileName, storedPath, meta.size, meta.content_hash ?? "", durationSec, me.username, now, s.asset_seq),
     c.env.DB.prepare("DELETE FROM upload_sessions WHERE id = ?").bind(s.id),
-    auditStmt(c.env.DB, me.username, "file_upload", "form", f.asset_form_id, { kind: s.kind, version, size: meta.size }),
   ];
   if (s.kind === "tape") {
     stmts.push(
-      c.env.DB.prepare("UPDATE asset_forms SET duration_sec = ?, air_start = ?, air_end = ?, updated_by = ?, updated_at = ? WHERE seq = ?").bind(
-        durationSec, air.start, air.end, me.username, now, s.asset_seq,
-      ),
+      c.env.DB.prepare(
+        "UPDATE asset_forms SET duration_sec = ?, air_start = ?, air_end = ?, updated_by = ?, updated_at = ? WHERE seq = ? AND status IN ('nhap','tra_lai')",
+      ).bind(durationSec, air.start, air.end, me.username, now, s.asset_seq),
     );
   }
   const saved = await c.env.DB.batch(stmts);
+  if ((saved[1].meta.changes ?? 0) === 0) {
+    await dropbox.delete(c.env, storedPath).catch(() => {});
+    return c.json({ error: "Phiếu đã gửi duyệt, không thay được file" }, 409);
+  }
   const fileId = saved[1].meta.last_row_id;
+  await auditStmt(c.env.DB, me.username, "file_upload", "form", f.asset_form_id, { kind: s.kind, version, size: meta.size, path: storedPath }).run();
+  await removeOldVersions(c.env, s.asset_seq, s.kind);
 
   // Quy tắc 6(b): có thời lượng rồi thì kiểm tra trùng giờ ngay
   const conflicts = f.channel_id && air.start && air.end ? await findConflicts(c.env.DB, f.channel_id, air.start, air.end, s.asset_seq) : [];

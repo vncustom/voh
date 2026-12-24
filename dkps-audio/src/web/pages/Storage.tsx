@@ -78,7 +78,7 @@ export default function Storage() {
           {forms.map((s) => <Tag key={s.status} color={STATUS[s.status]?.color}>{STATUS[s.status]?.label ?? s.status}: {s.n}</Tag>)}
         </div>
         <Typography.Paragraph type="secondary" style={{ marginTop: 12, marginBottom: 0 }}>
-          Mỗi lần upload lại tạo một phiên bản mới; bản cũ vẫn nằm trên Dropbox (thư mục Apps của ứng dụng) cho tới khi dọn thủ công.
+          File lưu theo thư mục năm/tháng/ngày trong thư mục Apps của ứng dụng. Upload lại chỉ giữ bản cuối, bản trước bị xóa.
         </Typography.Paragraph>
       </Card>
     </Space>

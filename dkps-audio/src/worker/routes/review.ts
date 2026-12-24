@@ -1,22 +1,30 @@
 import { Hono, type Context } from "hono";
-import type { AppEnv, Role, SessionUser } from "../env";
-import { auditStmt, authRequired, csrf, nowIso, requireRole } from "../middleware";
-import { FORM_SELECT, formDto, parseFormId, type FormRow } from "../lib/forms";
-
-export const SLOT_OF_ROLE: Partial<Record<Role, string>> = {
-  bien_tap_kiem_duyet: "bt_kiem_duyet",
-  kiem_duyet_noi_dung: "noi_dung",
-  kiem_duyet_phat_song: "phat_song",
-};
-const ALL_SLOTS = ["bt_kiem_duyet", "noi_dung", "phat_song"];
+import type { AppEnv, SessionUser } from "../env";
+import { auditStmt, authRequired, csrf, nowIso } from "../middleware";
+import { FORM_COLS, FORM_FROM, FORM_SELECT, formDto, isReviewer, parseFormId, slotsFor, type FormRow } from "../lib/forms";
 
 export const review = new Hono<AppEnv>();
-review.use("*", csrf, authRequired(), requireRole("bien_tap_kiem_duyet", "kiem_duyet_noi_dung", "kiem_duyet_phat_song"));
+review.use("*", csrf, authRequired(), async (c, next) => {
+  if (!isReviewer(c.get("user"))) return c.json({ error: "forbidden" }, 403);
+  await next();
+});
 
-/** Các suất người này được duyệt (admin: cả 3). */
-function mySlots(u: SessionUser): string[] {
-  if (u.roles.includes("admin")) return ALL_SLOTS;
-  return u.roles.map((r) => SLOT_OF_ROLE[r]).filter((s): s is string => !!s);
+/** Điều kiện SQL: suất r.slot của phiếu f (người tạo u) đang chờ đúng người này. */
+function pendingForMe(me: SessionUser): { sql: string; binds: string[] } {
+  const binds: string[] = [me.username];
+  const parts = me.reviewSlots.map((s) => {
+    if (s === "noi_dung" && !me.roles.includes("admin")) {
+      binds.push(me.dsBan);
+      return "(r.slot = 'noi_dung' AND u.ds_ban = ?)";
+    }
+    binds.push(s);
+    return "r.slot = ?";
+  });
+  return {
+    sql: `f.status = 'cho_duyet' AND f.created_by <> ?
+      AND EXISTS (SELECT 1 FROM reviews r WHERE r.asset_seq = f.seq AND r.round = f.round AND r.result = 'chua' AND (${parts.join(" OR ")}))`,
+    binds,
+  };
 }
 
 async function readJson(c: Context<AppEnv>): Promise<Record<string, unknown>> {
@@ -41,20 +49,9 @@ function withSlots(rows: QueueRow[]) {
 
 // Hàng chờ: phiếu đang cho_duyet mà suất của mình còn "chua"
 review.get("/queue", async (c) => {
-  const me = c.get("user");
-  const slots = mySlots(me);
-  const ph = slots.map(() => "?").join(",");
-  const { results } = await c.env.DB.prepare(
-    `SELECT f.seq, f.asset_form_id, f.channel_id, f.program_id, f.title, f.sapo, f.air_date, f.air_time, f.radio_no, f.duration_sec,
-            f.air_start, f.air_end, f.status, f.round, f.created_by, f.created_at, f.updated_by, f.updated_at, f.submitted_at,
-            c.name AS channel_name, c.code AS channel_code, p.name AS program_name, u.full_name AS creator_name, ${SLOTS_COL}
-       FROM asset_forms f
-       LEFT JOIN channels c ON c.id = f.channel_id LEFT JOIN programs p ON p.id = f.program_id LEFT JOIN users u ON u.username = f.created_by
-      WHERE f.status = 'cho_duyet'
-        AND EXISTS (SELECT 1 FROM reviews r WHERE r.asset_seq = f.seq AND r.round = f.round AND r.result = 'chua' AND r.slot IN (${ph}))
-      ORDER BY f.air_start, f.seq LIMIT 200`,
-  )
-    .bind(...slots)
+  const w = pendingForMe(c.get("user"));
+  const { results } = await c.env.DB.prepare(`SELECT ${FORM_COLS}, ${SLOTS_COL} ${FORM_FROM} WHERE ${w.sql} ORDER BY f.air_start, f.seq LIMIT 200`)
+    .bind(...w.binds)
     .all<QueueRow>();
   return c.json({ forms: withSlots(results) });
 });
@@ -63,11 +60,7 @@ review.get("/queue", async (c) => {
 review.get("/done", async (c) => {
   const me = c.get("user");
   const { results } = await c.env.DB.prepare(
-    `SELECT f.seq, f.asset_form_id, f.channel_id, f.program_id, f.title, f.sapo, f.air_date, f.air_time, f.radio_no, f.duration_sec,
-            f.air_start, f.air_end, f.status, f.round, f.created_by, f.created_at, f.updated_by, f.updated_at, f.submitted_at,
-            c.name AS channel_name, c.code AS channel_code, p.name AS program_name, u.full_name AS creator_name, ${SLOTS_COL}
-       FROM asset_forms f
-       LEFT JOIN channels c ON c.id = f.channel_id LEFT JOIN programs p ON p.id = f.program_id LEFT JOIN users u ON u.username = f.created_by
+    `SELECT ${FORM_COLS}, ${SLOTS_COL} ${FORM_FROM}
       WHERE EXISTS (SELECT 1 FROM reviews r WHERE r.asset_seq = f.seq AND r.reviewer = ?)
       ORDER BY f.updated_at DESC LIMIT 100`,
   )
@@ -77,13 +70,9 @@ review.get("/done", async (c) => {
 });
 
 review.get("/count", async (c) => {
-  const slots = mySlots(c.get("user"));
-  const ph = slots.map(() => "?").join(",");
-  const r = await c.env.DB.prepare(
-    `SELECT COUNT(*) AS n FROM asset_forms f WHERE f.status = 'cho_duyet'
-        AND EXISTS (SELECT 1 FROM reviews r WHERE r.asset_seq = f.seq AND r.round = f.round AND r.result = 'chua' AND r.slot IN (${ph}))`,
-  )
-    .bind(...slots)
+  const w = pendingForMe(c.get("user"));
+  const r = await c.env.DB.prepare(`SELECT COUNT(*) AS n ${FORM_FROM} WHERE ${w.sql}`)
+    .bind(...w.binds)
     .first<{ n: number }>();
   return c.json({ count: r?.n ?? 0 });
 });
@@ -99,7 +88,10 @@ review.post("/:id/decide", async (c) => {
   if (!result) return c.json({ error: "Chọn Đạt hoặc Không đạt" }, 400);
   if (result === "khong_dat" && comment.length < 3) return c.json({ error: "Không đạt thì bắt buộc nhập nhận xét" }, 400);
 
-  const allowed = mySlots(me);
+  const form = await c.env.DB.prepare(`${FORM_SELECT} WHERE f.seq = ?`).bind(seq).first<FormRow>();
+  if (!form) return c.json({ error: "Không tìm thấy phiếu" }, 404);
+  if (form.created_by === me.username) return c.json({ error: "Không được duyệt phiếu do chính mình tạo" }, 403);
+  const allowed: string[] = slotsFor(me, form);
   let slot = typeof b.slot === "string" ? b.slot : "";
   if (!slot) {
     if (allowed.length !== 1) return c.json({ error: "Chọn suất duyệt" }, 400);

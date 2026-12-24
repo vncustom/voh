@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import type { AppEnv } from "../env";
 import { DropboxError, dropbox, getUploadToken } from "../storage/dropbox";
 import { auditStmt, authRequired, csrf, nowIso, requireRole } from "../middleware";
-import { FORM_SELECT, canEdit, canView, computeAir, isReviewer, findConflicts, parseFormId, safeFileName, type FormRow } from "../lib/forms";
+import { FORM_SELECT, canEdit, canView, computeAir, isReviewer, findConflicts, parseFormId, safeFileName, suffixedName, type FormRow } from "../lib/forms";
 
 // ---- Upload theo khúc (resumable): trình duyệt gửi THẲNG lên Dropbox upload session -----------------
 // Worker chỉ mở phiên, cấp token ghi tạm và chốt file; dữ liệu file không đi qua Worker.
@@ -47,6 +47,7 @@ uploads.post("/start", async (c) => {
   const f = await c.env.DB.prepare(`${FORM_SELECT} WHERE f.seq = ?`).bind(seq).first<FormRow>();
   if (!f) return c.json({ error: "Không tìm thấy phiếu" }, 404);
   if (!canEdit(me, f)) return c.json({ error: "Phiếu đã gửi duyệt hoặc bạn không có quyền upload" }, 403);
+  if (!f.channel_code) return c.json({ error: "Chọn kênh sóng và lưu phiếu trước khi upload file" }, 400);
 
   // mỗi phiếu/loại file chỉ một phiên đang chạy: dọn phiên cũ
   await c.env.DB.prepare("DELETE FROM upload_sessions WHERE asset_seq = ? AND kind = ?").bind(seq, kind).run();
@@ -108,12 +109,15 @@ uploads.post("/:uploadId/finish", async (c) => {
 
   const f = await c.env.DB.prepare(`${FORM_SELECT} WHERE f.seq = ?`).bind(s.asset_seq).first<FormRow>();
   if (!f || !canEdit(me, f)) return c.json({ error: "Phiếu đã gửi duyệt hoặc bạn không có quyền" }, 403);
+  if (!f.channel_code) return c.json({ error: "Chọn kênh sóng và lưu phiếu trước khi upload file" }, 400);
 
   const last = await c.env.DB.prepare("SELECT COALESCE(MAX(version), 0) AS v FROM asset_files WHERE asset_seq = ? AND kind = ?")
     .bind(s.asset_seq, s.kind)
     .first<{ v: number }>();
   const version = (last?.v ?? 0) + 1;
-  const path = `/${f.asset_form_id}/${s.kind}_v${version}_${safeFileName(s.original_name)}`;
+  const now = nowIso();
+  const fileName = suffixedName(s.original_name, f.channel_code, now);
+  const path = `/${f.asset_form_id}/${fileName}`;
 
   let meta: Awaited<ReturnType<typeof dropbox.sessionFinish>>;
   try {
@@ -142,14 +146,13 @@ uploads.post("/:uploadId/finish", async (c) => {
     return c.json({ error: problem }, 422);
   }
 
-  const now = nowIso();
   const air = s.kind === "tape" ? computeAir(f.air_date, f.air_time, durationSec) : { start: f.air_start, end: f.air_end };
   const stmts = [
     c.env.DB.prepare("UPDATE asset_files SET is_current = 0 WHERE asset_seq = ? AND kind = ?").bind(s.asset_seq, s.kind),
     c.env.DB.prepare(
-      `INSERT INTO asset_files (asset_seq, kind, version, original_name, dropbox_path, size_bytes, dropbox_content_hash, duration_sec, status, is_current, uploaded_by, uploaded_at)
-       VALUES (?,?,?,?,?,?,?,?, 'ready', 1, ?, ?)`,
-    ).bind(s.asset_seq, s.kind, version, s.original_name, storedPath, meta.size, meta.content_hash ?? "", durationSec, me.username, now),
+      `INSERT INTO asset_files (asset_seq, kind, version, original_name, file_name, dropbox_path, size_bytes, dropbox_content_hash, duration_sec, status, is_current, uploaded_by, uploaded_at)
+       VALUES (?,?,?,?,?,?,?,?,?, 'ready', 1, ?, ?)`,
+    ).bind(s.asset_seq, s.kind, version, s.original_name, fileName, storedPath, meta.size, meta.content_hash ?? "", durationSec, me.username, now),
     c.env.DB.prepare("DELETE FROM upload_sessions WHERE id = ?").bind(s.id),
     auditStmt(c.env.DB, me.username, "file_upload", "form", f.asset_form_id, { kind: s.kind, version, size: meta.size }),
   ];
@@ -175,10 +178,10 @@ files.use("*", authRequired());
 files.get("/:id/stream", async (c) => {
   const me = c.get("user");
   const row = await c.env.DB.prepare(
-    `SELECT a.dropbox_path, f.created_by, f.status FROM asset_files a JOIN asset_forms f ON f.seq = a.asset_seq WHERE a.id = ? AND a.status = 'ready'`,
+    `SELECT a.dropbox_path, f.created_by, f.status, u.ds_ban AS creator_ban FROM asset_files a JOIN asset_forms f ON f.seq = a.asset_seq LEFT JOIN users u ON u.username = f.created_by WHERE a.id = ? AND a.status = 'ready'`,
   )
     .bind(Number(c.req.param("id")))
-    .first<{ dropbox_path: string; created_by: string; status: string }>();
+    .first<{ dropbox_path: string; created_by: string; status: string; creator_ban: string }>();
   if (!row) return c.json({ error: "Không tìm thấy file" }, 404);
   if (!canView(me, row)) return c.json({ error: "forbidden" }, 403);
   const link = await dropbox.temporaryLink(c.env, row.dropbox_path);
@@ -189,10 +192,10 @@ files.get("/:id/stream", async (c) => {
 files.get("/:id/download", async (c) => {
   const me = c.get("user");
   const row = await c.env.DB.prepare(
-    `SELECT a.dropbox_path, a.original_name, f.created_by, f.status FROM asset_files a JOIN asset_forms f ON f.seq = a.asset_seq WHERE a.id = ? AND a.status = 'ready'`,
+    `SELECT a.dropbox_path, a.original_name, a.file_name, f.created_by, f.status, u.ds_ban AS creator_ban FROM asset_files a JOIN asset_forms f ON f.seq = a.asset_seq LEFT JOIN users u ON u.username = f.created_by WHERE a.id = ? AND a.status = 'ready'`,
   )
     .bind(Number(c.req.param("id")))
-    .first<{ dropbox_path: string; original_name: string; created_by: string; status: string }>();
+    .first<{ dropbox_path: string; original_name: string; file_name: string; created_by: string; status: string; creator_ban: string }>();
   if (!row) return c.json({ error: "Không tìm thấy file" }, 404);
   if (!canView(me, row)) return c.json({ error: "forbidden" }, 403);
   const link = await dropbox.temporaryLink(c.env, row.dropbox_path);
@@ -202,7 +205,8 @@ files.get("/:id/download", async (c) => {
   headers.set("Content-Type", up.headers.get("content-type") ?? "application/octet-stream");
   const len = up.headers.get("content-length");
   if (len) headers.set("Content-Length", len);
-  headers.set("Content-Disposition", `attachment; filename="${safeFileName(row.original_name)}"; filename*=UTF-8''${encodeURIComponent(row.original_name)}`);
+  const name = row.file_name || row.original_name;
+  headers.set("Content-Disposition", `attachment; filename="${row.file_name || safeFileName(row.original_name)}"; filename*=UTF-8''${encodeURIComponent(name)}`);
   headers.set("Cache-Control", "private, no-store");
   return new Response(up.body, { headers });
 });
@@ -212,11 +216,11 @@ const MAX_PEAKS = 12_000; // 1 + 2000 cột x 2 kênh x 2 byte, mã base64
 
 async function loadFile(c: Context<AppEnv>) {
   return c.env.DB.prepare(
-    `SELECT a.kind, a.dropbox_path, a.original_name, a.peaks, a.uploaded_by, f.created_by, f.status
-       FROM asset_files a JOIN asset_forms f ON f.seq = a.asset_seq WHERE a.id = ? AND a.status = 'ready'`,
+    `SELECT a.kind, a.dropbox_path, COALESCE(NULLIF(a.file_name, ''), a.original_name) AS name, a.peaks, a.uploaded_by, f.created_by, f.status, u.ds_ban AS creator_ban
+       FROM asset_files a JOIN asset_forms f ON f.seq = a.asset_seq LEFT JOIN users u ON u.username = f.created_by WHERE a.id = ? AND a.status = 'ready'`,
   )
     .bind(Number(c.req.param("id")))
-    .first<{ kind: string; dropbox_path: string; original_name: string; peaks: string; uploaded_by: string; created_by: string; status: string }>();
+    .first<{ kind: string; dropbox_path: string; name: string; peaks: string; uploaded_by: string; created_by: string; status: string; creator_ban: string }>();
 }
 
 files.get("/:id/peaks", async (c) => {
@@ -247,7 +251,7 @@ files.get("/:id/preview", async (c) => {
     return new Response(pdf.body, {
       headers: {
         "Content-Type": "application/pdf",
-        "Content-Disposition": `inline; filename="${safeFileName(row.original_name).replace(/\.docx?$/i, "")}.pdf"`,
+        "Content-Disposition": `inline; filename="${safeFileName(row.name).replace(/\.docx?$/i, "")}.pdf"`,
         "Cache-Control": "private, no-store",
       },
     });

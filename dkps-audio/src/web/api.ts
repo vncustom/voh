@@ -39,15 +39,27 @@ export interface Me {
   fullName: string;
   roles: Role[];
   mustChangePw: boolean;
+  dsBan: string;
+  reviewSlots: Slot[];
 }
 
-export type Role = "admin" | "bien_tap_audio" | "bien_tap_kiem_duyet" | "kiem_duyet_noi_dung" | "kiem_duyet_phat_song";
+export type Role = "admin" | "bien_tap_audio" | "ban_phu_trach" | "mod";
 
 export const ROLE_LABEL: Record<Role, string> = {
   admin: "Quản trị",
   bien_tap_audio: "Biên tập audio",
-  bien_tap_kiem_duyet: "Biên tập kiểm duyệt",
-  kiem_duyet_noi_dung: "Kiểm duyệt nội dung",
-  kiem_duyet_phat_song: "Kiểm duyệt phát sóng",
+  ban_phu_trach: "Ban phụ trách",
+  mod: "MOD (nhập mã Etere)",
 };
 export const ALL_ROLES = Object.keys(ROLE_LABEL) as Role[];
+
+export type Slot = "noi_dung" | "kiem_tra_ps" | "duyet_ps";
+export const SLOTS: Slot[] = ["noi_dung", "kiem_tra_ps", "duyet_ps"];
+export const SLOT_LABEL: Record<string, string> = {
+  noi_dung: "Duyệt nội dung",
+  kiem_tra_ps: "Kiểm tra phát sóng",
+  duyet_ps: "Duyệt phát sóng",
+  // chỉ còn trong lịch sử của quy trình cũ
+  bt_kiem_duyet: "Biên tập kiểm duyệt",
+  phat_song: "Kiểm duyệt phát sóng",
+};

@@ -2,10 +2,10 @@ import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Alert, Button, Card, Descriptions, Input, Modal, Radio, Result, Select, Space, Spin, Tag, Timeline, Typography, message } from "antd";
-import { api, type Role } from "../api";
+import { SLOTS, SLOT_LABEL, api } from "../api";
 import { useAuth } from "../auth";
 import { STATUS, fmtDuration, fmtSize } from "../upload";
-import { RESULT, SLOT_LABEL } from "./Review";
+import { RESULT } from "./Review";
 import { ScriptViewer } from "../ScriptViewer";
 import { WaveformPlayer } from "../waveform";
 
@@ -15,18 +15,18 @@ interface Detail {
   id: string; channelName: string; programName: string; title: string; sapo: string; airDate: string | null; airTime: string | null; radioNo: string;
   durationSec: number | null; airEnd: string | null; status: string; round: number; creatorName: string; submittedAt: string;
   files: { script: FileInfo | null; tape: FileInfo | null }; reviews: Rev[];
+  etereAssetId: string; etereTitle: string; canEditEtere: boolean; mySlots: string[];
 }
 interface Conflict { id: string; title: string }
 
-const SLOT_ROLE: Record<string, Role> = { bt_kiem_duyet: "bien_tap_kiem_duyet", noi_dung: "kiem_duyet_noi_dung", phat_song: "kiem_duyet_phat_song" };
-const SLOTS = ["bt_kiem_duyet", "noi_dung", "phat_song"];
 const fmtTime = (iso: string) => (iso ? new Date(iso).toLocaleString("vi-VN") : "");
 
 export default function ReviewDetail() {
   const { id = "" } = useParams();
   const nav = useNavigate();
   const qc = useQueryClient();
-  const { user } = useAuth();
+  const { user, canReview } = useAuth();
+  const back = canReview ? "/review" : "/forms";
   const isAdmin = !!user?.roles.includes("admin");
   const q = useQuery({ queryKey: ["form", id], queryFn: () => api<{ form: Detail; conflicts: Conflict[] }>(`/api/forms/${id}`) });
   const [slot, setSlot] = useState<string | undefined>();
@@ -36,9 +36,7 @@ export default function ReviewDetail() {
 
   const f = q.data?.form;
   const current = (f?.reviews ?? []).filter((r) => r.round === f?.round);
-  const myOpen = f?.status === "cho_duyet"
-    ? SLOTS.filter((s) => (isAdmin || user?.roles.includes(SLOT_ROLE[s])) && current.find((r) => r.slot === s)?.result === "chua")
-    : [];
+  const myOpen: string[] = (f?.mySlots ?? []).filter((s) => current.find((r) => r.slot === s)?.result === "chua");
   const activeSlot = slot && myOpen.includes(slot) ? slot : myOpen[0];
 
   const afterChange = async () => {
@@ -68,7 +66,7 @@ export default function ReviewDetail() {
   });
 
   if (q.isLoading) return <Spin />;
-  if (q.error || !f) return <Result status="404" title="Không tìm thấy phiếu" extra={<Button onClick={() => nav("/review")}>Về hàng chờ</Button>} />;
+  if (q.error || !f) return <Result status="404" title="Không tìm thấy phiếu" extra={<Button onClick={() => nav(back)}>Quay lại</Button>} />;
   const st = STATUS[f.status];
   const rounds = [...new Set(f.reviews.map((r) => r.round))].sort((a, b) => b - a);
 
@@ -80,7 +78,7 @@ export default function ReviewDetail() {
         <Typography.Text type="secondary">Lần duyệt thứ {f.round}</Typography.Text>
         <div style={{ flex: 1 }} />
         {isAdmin && (f.status === "cho_duyet" || f.status === "da_duyet") && <Button danger onClick={() => setReopen("")}>Mở lại phiếu</Button>}
-        <Button onClick={() => nav("/review")}>Về hàng chờ</Button>
+        <Button onClick={() => nav(back)}>{canReview ? "Về hàng chờ" : "Về danh sách phiếu"}</Button>
       </div>
 
       {(q.data?.conflicts.length ?? 0) > 0 && f.status !== "da_duyet" && (
@@ -96,10 +94,14 @@ export default function ReviewDetail() {
           <Descriptions.Item label="Số radio">{f.radioNo || "—"}</Descriptions.Item>
           <Descriptions.Item label="Giờ phát">{f.airTime} – {f.airEnd?.slice(11, 16)} ({fmtDuration(f.durationSec)})</Descriptions.Item>
           <Descriptions.Item label="Người tạo">{f.creatorName}</Descriptions.Item>
+          <Descriptions.Item label="AssetForm ID">{f.etereAssetId || "—"}</Descriptions.Item>
+          <Descriptions.Item label="Title Etere">{f.etereTitle || "—"}</Descriptions.Item>
           <Descriptions.Item label="Gửi duyệt lúc" span="filled">{fmtTime(f.submittedAt)}</Descriptions.Item>
           <Descriptions.Item label="Giới thiệu ngắn" span={2}><span style={{ whiteSpace: "pre-wrap" }}>{f.sapo}</span></Descriptions.Item>
         </Descriptions>
       </Card>
+
+      {f.canEditEtere && <EtereCard key={f.id} id={f.id} assetId={f.etereAssetId} title={f.etereTitle} onSaved={afterChange} />}
 
       <Card title="Nội dung duyệt">
         <Space orientation="vertical" size={12} style={{ width: "100%" }}>
@@ -176,5 +178,27 @@ export default function ReviewDetail() {
         <Input.TextArea rows={3} placeholder="Lý do (bắt buộc)" value={reopen ?? ""} onChange={(e) => setReopen(e.target.value)} />
       </Modal>
     </Space>
+  );
+}
+
+function EtereCard({ id, assetId, title, onSaved }: { id: string; assetId: string; title: string; onSaved: () => Promise<void> }) {
+  const [a, setA] = useState(assetId);
+  const [t, setT] = useState(title);
+  const save = useMutation({
+    mutationFn: () => api(`/api/forms/${id}/etere`, { method: "PATCH", body: { etereAssetId: a, etereTitle: t } }),
+    onSuccess: async () => {
+      message.success("Đã lưu mã Etere");
+      await onSaved();
+    },
+    onError: (e) => message.error((e as Error).message),
+  });
+  return (
+    <Card title="Mã Etere (MOD nhập)">
+      <Space orientation="vertical" size={12} style={{ width: "100%", maxWidth: 560 }}>
+        <div><Typography.Text>AssetForm ID</Typography.Text><Input maxLength={100} value={a} onChange={(e) => setA(e.target.value)} /></div>
+        <div><Typography.Text>Title Etere</Typography.Text><Input maxLength={300} value={t} onChange={(e) => setT(e.target.value)} /></div>
+        <Button type="primary" loading={save.isPending} disabled={a.trim() === assetId && t.trim() === title} onClick={() => save.mutate()}>Lưu</Button>
+      </Space>
+    </Card>
   );
 }

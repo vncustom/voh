@@ -5,7 +5,7 @@ import {
   Alert, Button, Card, DatePicker, Descriptions, Form, Input, Modal, Popconfirm, Progress, Result, Select, Space, Spin, Tag, TimePicker, Typography, message,
 } from "antd";
 import dayjs from "dayjs";
-import { ApiError, api } from "../api";
+import { ApiError, SLOT_LABEL, api } from "../api";
 import { STATUS, UploadError, fmtDuration, fmtSize, readMp3Duration, uploadFile, type FinishResult, type ResumeState } from "../upload";
 import { ScriptViewer } from "../ScriptViewer";
 import { WaveformPlayer, computePeaks, savePeaks } from "../waveform";
@@ -17,10 +17,10 @@ interface FormDetail {
   id: string; channelId: number | null; programId: number | null; title: string; sapo: string; airDate: string | null; airTime: string | null; radioNo: string;
   durationSec: number | null; airStart: string | null; airEnd: string | null; status: string; round: number; canEdit: boolean;
   files: { script: FileInfo | null; tape: FileInfo | null }; reviews: Review[];
+  etereAssetId: string; etereTitle: string;
 }
 interface Meta { channels: { id: number; name: string }[]; programs: { id: number; name: string }[] }
 
-const SLOT: Record<string, string> = { bt_kiem_duyet: "Biên tập kiểm duyệt", noi_dung: "Kiểm duyệt nội dung", phat_song: "Kiểm duyệt phát sóng" };
 const Req = () => <span style={{ color: "#ff4d4f", marginLeft: 4 }}>(*)</span>;
 const wordCount = (s: string) => s.trim().split(/\s+/).filter(Boolean).length;
 const hhmm = (dt: string | null) => (dt ? dt.slice(11, 16) : "");
@@ -101,6 +101,15 @@ export default function UploadForm() {
     }
   }
 
+  // tên file gắn hậu tố theo kênh: phải chọn và lưu kênh trước khi upload
+  async function beforeUpload(): Promise<boolean> {
+    if (!form.getFieldValue("channelId")) {
+      message.error("Chọn Kênh sóng trước khi upload file");
+      return false;
+    }
+    return !dirty || save();
+  }
+
   const saveBtn = useMutation({ mutationFn: save });
   const submit = useMutation({
     mutationFn: async () => {
@@ -172,7 +181,7 @@ export default function UploadForm() {
           type="error"
           showIcon
           title="Phiếu bị trả lại — sửa rồi gửi duyệt lại (cả 3 người duyệt lại từ đầu)"
-          description={rejected.map((r) => <div key={r.slot}><b>{SLOT[r.slot]} ({r.reviewerName}):</b> {r.comment}</div>)}
+          description={rejected.map((r) => <div key={r.slot}><b>{SLOT_LABEL[r.slot]} ({r.reviewerName}):</b> {r.comment}</div>)}
         />
       )}
       {conflicts.length > 0 && (
@@ -231,6 +240,14 @@ export default function UploadForm() {
               <Input readOnly value={f.airEnd ? f.airEnd.slice(11, 19) : "—"} />
             </Form.Item>
           </div>
+          <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
+            <Form.Item label="AssetForm ID (MOD nhập)" style={{ flex: "1 1 200px" }}>
+              <Input readOnly value={f.etereAssetId} placeholder="—" />
+            </Form.Item>
+            <Form.Item label="Title Etere (MOD nhập)" style={{ flex: "2 1 320px" }}>
+              <Input readOnly value={f.etereTitle} placeholder="—" />
+            </Form.Item>
+          </div>
           {editable && (
             <Button type="primary" ghost loading={saveBtn.isPending} onClick={() => saveBtn.mutate()} disabled={!dirty}>
               {dirty ? "Lưu nháp" : "Đã lưu"}
@@ -241,13 +258,14 @@ export default function UploadForm() {
 
       <Card title="2. Upload file vào phiếu">
         <div style={{ display: "grid", gap: 24 }}>
+          {editable && <Typography.Text type="secondary">Tên file sau khi upload được tự gắn thêm _kênh_ngàygiờ, ví dụ tenchuongtrinh_fm999_20261217104810.mp3</Typography.Text>}
           <FileSlot
             kind="script" title="File kịch bản (.doc, .docx — tối đa 5 MB)" accept=".doc,.docx" formId={f.id}
-            current={f.files.script} editable={editable} onDone={async (r) => { setConflicts(r.conflicts); await refresh(); }}
+            current={f.files.script} editable={editable} beforeUpload={beforeUpload} onDone={async (r) => { setConflicts(r.conflicts); await refresh(); }}
           />
           <FileSlot
             kind="tape" title="File tape (.mp3 — tối đa 500 MB)" accept=".mp3,audio/mpeg" formId={f.id}
-            current={f.files.tape} editable={editable} onDone={async (r) => { setConflicts(r.conflicts); await refresh(); }}
+            current={f.files.tape} editable={editable} beforeUpload={beforeUpload} onDone={async (r) => { setConflicts(r.conflicts); await refresh(); }}
           />
         </div>
       </Card>
@@ -272,8 +290,8 @@ export default function UploadForm() {
   );
 }
 
-function FileSlot({ kind, title, accept, formId, current, editable, onDone }: {
-  kind: "script" | "tape"; title: string; accept: string; formId: string; current: FileInfo | null; editable: boolean; onDone: (r: FinishResult) => Promise<void>;
+function FileSlot({ kind, title, accept, formId, current, editable, beforeUpload, onDone }: {
+  kind: "script" | "tape"; title: string; accept: string; formId: string; current: FileInfo | null; editable: boolean; beforeUpload: () => Promise<boolean>; onDone: (r: FinishResult) => Promise<void>;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const abort = useRef<AbortController | null>(null);
@@ -348,11 +366,15 @@ function FileSlot({ kind, title, accept, formId, current, editable, onDone }: {
     }
   }
 
-  function pick(file: File | undefined) {
+  async function pick(file: File | undefined) {
     if (!file) return;
+    if (!(await beforeUpload())) {
+      if (input.current) input.current.value = "";
+      return;
+    }
     resume.current = null;
     setPct(0);
-    void run(file);
+    await run(file);
   }
 
   return (
@@ -374,7 +396,7 @@ function FileSlot({ kind, title, accept, formId, current, editable, onDone }: {
       </div>
       {editable && (
         <div style={{ marginTop: 8 }}>
-          <input ref={input} type="file" accept={accept} hidden onChange={(e) => pick(e.target.files?.[0])} />
+          <input ref={input} type="file" accept={accept} hidden onChange={(e) => void pick(e.target.files?.[0])} />
           <Space>
             <Button disabled={busy} onClick={() => input.current?.click()}>{current ? "Thay bằng file khác" : "Chọn file"}</Button>
             {busy && <Button danger onClick={() => abort.current?.abort()}>Hủy upload</Button>}

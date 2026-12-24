@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../env";
 import { authRequired } from "../middleware";
-import { FORM_SELECT, addSeconds, canEdit, canView, formDto, isReviewer, isValidDate, parseFormId, type FormRow } from "../lib/forms";
+import { FORM_SELECT, addSeconds, canEdit, canView, formDto, isValidDate, parseFormId, slotsFor, type FormRow } from "../lib/forms";
 
 export const schedule = new Hono<AppEnv>();
 schedule.use("*", authRequired());
@@ -59,10 +59,10 @@ schedule.get("/:id", async (c) => {
   const files = canView(me, f)
     ? (
         await c.env.DB.prepare(
-          "SELECT id, kind, original_name, size_bytes, duration_sec FROM asset_files WHERE asset_seq = ? AND is_current = 1 AND status = 'ready'",
+          "SELECT id, kind, COALESCE(NULLIF(file_name, ''), original_name) AS name, size_bytes, duration_sec FROM asset_files WHERE asset_seq = ? AND is_current = 1 AND status = 'ready'",
         )
           .bind(seq)
-          .all<{ id: number; kind: string; original_name: string; size_bytes: number; duration_sec: number | null }>()
+          .all<{ id: number; kind: string; name: string; size_bytes: number; duration_sec: number | null }>()
       ).results
     : [];
   const { results: reviews } = await c.env.DB.prepare(
@@ -74,7 +74,7 @@ schedule.get("/:id", async (c) => {
 
   const file = (kind: string) => {
     const x = files.find((r) => r.kind === kind);
-    return x ? { id: x.id, name: x.original_name, size: x.size_bytes, durationSec: x.duration_sec } : null;
+    return x ? { id: x.id, name: x.name, size: x.size_bytes, durationSec: x.duration_sec } : null;
   };
   return c.json({
     form: {
@@ -82,7 +82,8 @@ schedule.get("/:id", async (c) => {
       files: { script: file("script"), tape: file("tape") },
       reviews: reviews.map((r) => ({ slot: r.slot, result: r.result, reviewerName: r.reviewer_name, comment: r.comment, reviewedAt: r.reviewed_at })),
       canEdit: canEdit(me, f),
-      canReview: isReviewer(me) && f.status === "cho_duyet",
+      canReview: f.status === "cho_duyet" && slotsFor(me, f).length > 0,
+      canOpenReview: f.status !== "nhap" && (me.roles.includes("mod") || me.roles.includes("admin") || slotsFor(me, f).length > 0),
       canViewFiles: canView(me, f),
     },
   });

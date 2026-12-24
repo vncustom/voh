@@ -1,6 +1,7 @@
 import { Hono, type Context } from "hono";
 import { ROLES, type AppEnv, type Role } from "../env";
 import { hashPassword } from "../lib/crypto";
+import { isLeaderTitle } from "../lib/org";
 import { adminList, auditStmt, authRequired, csrf, nowIso, requireRole } from "../middleware";
 
 export const users = new Hono<AppEnv>();
@@ -68,6 +69,7 @@ users.get("/", async (c) => {
       lastLoginAt: r.last_login_at,
       roles: (r.roles ?? "").split(",").filter(isRole),
       isAppAdmin: admins.includes(r.username),
+      autoLeader: isLeaderTitle(r.ds_vai_tro),
     })),
   });
 });
@@ -175,6 +177,7 @@ users.post("/import", async (c) => {
   const clean: Record<string, string>[] = [];
   const skipped: string[] = [];
   const seen = new Set<string>();
+  const admins = adminList(c.env);
   for (const r of rows) {
     const username = str(r.username, 64).toLowerCase();
     if (!USERNAME_RE.test(username)) {
@@ -183,13 +186,14 @@ users.post("/import", async (c) => {
     }
     if (seen.has(username)) continue;
     seen.add(username);
+    const noUnit = admins.includes(username); // admin của app không thuộc đơn vị nào
     clean.push({
       username,
       full_name: str(r.fullName),
-      ds_ban: str(r.dsBan),
-      ds_phong: str(r.dsPhong),
-      ds_to: str(r.dsTo),
-      ds_vai_tro: str(r.dsVaiTro, 500),
+      ds_ban: noUnit ? "" : str(r.dsBan),
+      ds_phong: noUnit ? "" : str(r.dsPhong),
+      ds_to: noUnit ? "" : str(r.dsTo),
+      ds_vai_tro: noUnit ? "" : str(r.dsVaiTro, 500),
       job_title: str(r.jobTitle),
       email: str(r.email),
       phone: str(r.phone, 40),

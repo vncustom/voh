@@ -3,10 +3,9 @@ import { Link, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Table, Tabs, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
-import { api } from "../api";
+import { SLOTS, SLOT_LABEL, api } from "../api";
 import { STATUS, fmtDuration } from "../upload";
 
-export const SLOT_LABEL: Record<string, string> = { bt_kiem_duyet: "Biên tập KD", noi_dung: "Nội dung", phat_song: "Phát sóng" };
 export const RESULT: Record<string, { label: string; color: string }> = {
   chua: { label: "Chưa duyệt", color: "default" },
   dat: { label: "Đạt", color: "success" },
@@ -21,7 +20,7 @@ interface Row {
 function SlotTags({ slots }: { slots: Record<string, string> }) {
   return (
     <>
-      {["bt_kiem_duyet", "noi_dung", "phat_song"].map((s) => (
+      {SLOTS.map((s) => (
         <Tag key={s} color={RESULT[slots[s] ?? "chua"].color}>{SLOT_LABEL[s]}: {RESULT[slots[s] ?? "chua"].label}</Tag>
       ))}
     </>

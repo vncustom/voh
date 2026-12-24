@@ -23,9 +23,11 @@ interface U {
   lastLoginAt: string;
   roles: Role[];
   isAppAdmin: boolean;
+  autoLeader: boolean; // ds_vai_tro đã là chức vụ lãnh đạo
 }
 
 const BATCH = 80;
+const LEADER_HINT = "Ban phụ trách: duyệt nội dung phiếu của người cùng Ban (Ban CT thì duyệt cả phát sóng). Người có chức vụ trưởng/phó trong CSV đã tự có quyền này.";
 const roleOptions = ALL_ROLES.map((r) => ({ value: r, label: ROLE_LABEL[r] }));
 const norm = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase();
 const fmtTime = (iso: string) => (iso ? new Date(iso).toLocaleString("vi-VN") : "—");
@@ -48,7 +50,8 @@ export default function Users() {
     const k = norm(q.trim());
     return all.filter((u) => {
       if (k && !norm(`${u.username} ${u.fullName} ${u.email} ${u.dsPhong} ${u.dsTo}`).includes(k)) return false;
-      if (roleF === "none" ? u.roles.length > 0 : roleF && !u.roles.includes(roleF)) return false;
+      const hasRole = (r: Role) => u.roles.includes(r) || (r === "ban_phu_trach" && u.autoLeader);
+      if (roleF === "none" ? u.roles.length > 0 || u.autoLeader : roleF && !hasRole(roleF)) return false;
       if (banF && u.dsBan !== banF) return false;
       return true;
     });
@@ -78,7 +81,16 @@ export default function Users() {
     {
       title: "Vai trò",
       dataIndex: "roles",
-      render: (rs: Role[]) => (rs.length ? rs.map((r) => <Tag key={r} color={r === "admin" ? "red" : "blue"}>{ROLE_LABEL[r]}</Tag>) : <span style={{ color: "#999" }}>—</span>),
+      render: (rs: Role[], u) => {
+        const auto = u.autoLeader && !rs.includes("ban_phu_trach");
+        if (!rs.length && !auto) return <span style={{ color: "#999" }}>—</span>;
+        return (
+          <>
+            {rs.map((r) => <Tag key={r} color={r === "admin" ? "red" : "blue"}>{ROLE_LABEL[r]}</Tag>)}
+            {auto && <Tag>Ban phụ trách (theo chức vụ)</Tag>}
+          </>
+        );
+      },
     },
     {
       title: "Mật khẩu",
@@ -182,7 +194,7 @@ function EditModal({ user, onClose, onSaved, onResetCustom }: { user: U | null; 
           <Form.Item name="email" label="Email" style={{ flex: 1 }}><Input /></Form.Item>
           <Form.Item name="phone" label="Điện thoại" style={{ flex: 1 }}><Input /></Form.Item>
         </div>
-        <Form.Item name="roles" label="Vai trò trong app">
+        <Form.Item name="roles" label="Vai trò trong app" extra={LEADER_HINT}>
           <Checkbox.Group options={roleOptions} />
         </Form.Item>
       </Form>
@@ -225,6 +237,7 @@ function BulkRolesModal({ open, usernames, onClose, onDone }: { open: boolean; u
   }
   return (
     <Modal open={open} title={`Gán vai trò cho ${usernames.length} user`} onCancel={onClose} onOk={() => void run()} confirmLoading={busy} okButtonProps={{ disabled: add.length + remove.length === 0 }} okText="Áp dụng" cancelText="Hủy" destroyOnHidden>
+      <Typography.Paragraph type="secondary">{LEADER_HINT}</Typography.Paragraph>
       <Typography.Text>Thêm vai trò</Typography.Text>
       <Select mode="multiple" style={{ width: "100%", marginBottom: 12 }} value={add} onChange={setAdd} options={roleOptions} placeholder="Chọn vai trò cần thêm" />
       <Typography.Text>Gỡ vai trò</Typography.Text>
@@ -247,7 +260,14 @@ function ImportModal({ open, onClose }: { open: boolean; onClose: () => void }) 
     setErr("");
     setProgress(0);
     if (!f) return;
-    const objs = csvToObjects(await f.text());
+    const text = await f.text();
+    // file lưu kiểu ANSI từ Excel sẽ hỏng dấu tiếng Việt: chặn ngay, không nạp nhầm
+    if (text.includes("\uFFFD")) {
+      setRows([]);
+      setErr('File không phải UTF-8 (sẽ hỏng dấu tiếng Việt). Trong Excel chọn Save As → "CSV UTF-8 (Comma delimited)" rồi chọn lại.');
+      return;
+    }
+    const objs = csvToObjects(text);
     if (objs.length === 0 || !("username" in objs[0])) {
       setRows([]);
       setErr("Không đọc được file: cần dòng tiêu đề có cột username (và full_name, ds_ban, ds_phong, ds_to, ds_vai_tro, JobTitles, Email, phone).");

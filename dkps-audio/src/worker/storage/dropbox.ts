@@ -113,6 +113,9 @@ export const dropbox = {
 
   metadata: (env: DropboxEnv, path: string) => rpc<FileMeta>(env, "/files/get_metadata", { path }),
 
+  move: (env: DropboxEnv, from: string, to: string) =>
+    rpc<{ metadata: FileMeta }>(env, "/files/move_v2", { from_path: from, to_path: to, autorename: false }),
+
   delete: (env: DropboxEnv, path: string) => rpc<unknown>(env, "/files/delete_v2", { path }),
 
   /** Liệt kê file trong thư mục (không đệ quy). Thư mục chưa tồn tại → danh sách rỗng. */

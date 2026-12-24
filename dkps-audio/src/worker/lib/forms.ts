@@ -1,4 +1,4 @@
-import type { SessionUser } from "../env";
+import type { SessionUser, Slot } from "../env";
 
 // Giờ phát sóng lưu dạng "YYYY-MM-DD HH:MM:SS" theo giờ Việt Nam (không múi giờ) để so sánh chuỗi được.
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -41,16 +41,32 @@ export function computeAir(date: string | null, time: string | null, durationSec
 export const EDITABLE = ["nhap", "tra_lai"];
 export const OCCUPYING = ["cho_duyet", "da_duyet"];
 
-export const REVIEW_ROLES = ["bien_tap_kiem_duyet", "kiem_duyet_noi_dung", "kiem_duyet_phat_song"] as const;
-
-export function isReviewer(u: SessionUser): boolean {
-  return u.roles.includes("admin") || REVIEW_ROLES.some((r) => u.roles.includes(r));
+interface Owned {
+  created_by: string;
+  status: string;
+  creator_ban?: string | null;
 }
 
-/** Xem phiếu/tải file: admin, người tạo, người kiểm duyệt; người khác chỉ khi phiếu đã duyệt. */
-export function canView(u: SessionUser, f: { created_by: string; status: string }): boolean {
-  return u.roles.includes("admin") || f.created_by === u.username || isReviewer(u) || f.status === "da_duyet";
+/** Người này có ít nhất một loại suất duyệt. */
+export const isReviewer = (u: SessionUser) => u.reviewSlots.length > 0;
+
+/** Các suất người này được duyệt trên một phiếu cụ thể. Không ai được duyệt phiếu do chính mình tạo. */
+export function slotsFor(u: SessionUser, f: Owned): Slot[] {
+  if (f.created_by === u.username) return [];
+  return u.reviewSlots.filter((s) => s !== "noi_dung" || u.roles.includes("admin") || u.dsBan === f.creator_ban);
 }
+
+/** Xem phiếu/tải file: admin, MOD, người tạo, người duyệt được phiếu đó; người khác chỉ khi phiếu đã duyệt. */
+export function canView(u: SessionUser, f: Owned): boolean {
+  if (u.roles.includes("admin") || u.roles.includes("mod") || f.created_by === u.username || f.status === "da_duyet") return true;
+  return f.status !== "nhap" && slotsFor(u, f).length > 0;
+}
+
+/** Nhập AssetForm ID / Title Etere: MOD hoặc admin, nhưng không phải người tạo phiếu. */
+export function canEditEtere(u: SessionUser, f: Owned): boolean {
+  return (u.roles.includes("mod") || u.roles.includes("admin")) && f.created_by !== u.username && f.status !== "nhap" && f.status !== "huy";
+}
+
 export function canEdit(u: SessionUser, f: { created_by: string; status: string }): boolean {
   return EDITABLE.includes(f.status) && (u.roles.includes("admin") || f.created_by === u.username);
 }
@@ -65,6 +81,17 @@ export function safeFileName(name: string): string {
     .replace(/^[._]+/, "")
     .slice(-80);
   return base || "file";
+}
+
+/** Tên file sau upload: <tên gốc không dấu>_<mã kênh thường, vd fm999>_<yyyymmddHHMMSS giờ VN>.<đuôi> */
+export function suffixedName(original: string, channelCode: string, uploadedAtIso: string): string {
+  const dot = original.lastIndexOf(".");
+  const ext = dot > 0 ? original.slice(dot).toLowerCase() : "";
+  // upload lại một file đã tải về: bỏ hậu tố cũ để không bị gắn hai lần
+  const stem = safeFileName(dot > 0 ? original.slice(0, dot) : original).replace(/_[a-z0-9]+_\d{14}$/, "") || "file";
+  const channel = channelCode.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const stamp = new Date(Date.parse(uploadedAtIso) + 7 * 3600_000).toISOString().replace(/\D/g, "").slice(0, 14);
+  return `${stem}_${channel}_${stamp}${ext}`;
 }
 
 export interface FormRow {
@@ -93,18 +120,26 @@ export interface FormRow {
   creator_name?: string | null;
   has_script?: number;
   has_tape?: number;
+  creator_ban?: string | null;
+  etere_asset_id: string;
+  etere_title: string;
 }
 
-export const FORM_SELECT = `
-  SELECT f.seq, f.asset_form_id, f.channel_id, f.program_id, f.title, f.sapo, f.air_date, f.air_time, f.radio_no, f.duration_sec,
-         f.air_start, f.air_end, f.status, f.round, f.created_by, f.created_at, f.updated_by, f.updated_at, f.submitted_at,
-         c.name AS channel_name, c.code AS channel_code, p.name AS program_name, u.full_name AS creator_name,
-         EXISTS (SELECT 1 FROM asset_files a WHERE a.asset_seq = f.seq AND a.kind = 'script' AND a.is_current = 1 AND a.status = 'ready') AS has_script,
-         EXISTS (SELECT 1 FROM asset_files a WHERE a.asset_seq = f.seq AND a.kind = 'tape' AND a.is_current = 1 AND a.status = 'ready') AS has_tape
-    FROM asset_forms f
-    LEFT JOIN channels c ON c.id = f.channel_id
-    LEFT JOIN programs p ON p.id = f.program_id
-    LEFT JOIN users u ON u.username = f.created_by`;
+export const FORM_COLS = `
+  f.seq, f.asset_form_id, f.channel_id, f.program_id, f.title, f.sapo, f.air_date, f.air_time, f.radio_no, f.duration_sec,
+  f.air_start, f.air_end, f.status, f.round, f.created_by, f.created_at, f.updated_by, f.updated_at, f.submitted_at,
+  f.etere_asset_id, f.etere_title,
+  c.name AS channel_name, c.code AS channel_code, p.name AS program_name, u.full_name AS creator_name, u.ds_ban AS creator_ban,
+  EXISTS (SELECT 1 FROM asset_files a WHERE a.asset_seq = f.seq AND a.kind = 'script' AND a.is_current = 1 AND a.status = 'ready') AS has_script,
+  EXISTS (SELECT 1 FROM asset_files a WHERE a.asset_seq = f.seq AND a.kind = 'tape' AND a.is_current = 1 AND a.status = 'ready') AS has_tape`;
+
+export const FORM_FROM = `
+  FROM asset_forms f
+  LEFT JOIN channels c ON c.id = f.channel_id
+  LEFT JOIN programs p ON p.id = f.program_id
+  LEFT JOIN users u ON u.username = f.created_by`;
+
+export const FORM_SELECT = `SELECT ${FORM_COLS} ${FORM_FROM}`;
 
 export function formDto(r: FormRow) {
   return {
@@ -120,6 +155,8 @@ export function formDto(r: FormRow) {
     airDate: r.air_date,
     airTime: r.air_time,
     radioNo: r.radio_no ?? "",
+    etereAssetId: r.etere_asset_id ?? "",
+    etereTitle: r.etere_title ?? "",
     durationSec: r.duration_sec,
     airStart: r.air_start,
     airEnd: r.air_end,
@@ -127,6 +164,7 @@ export function formDto(r: FormRow) {
     round: r.round,
     createdBy: r.created_by,
     creatorName: r.creator_name || r.created_by,
+    creatorUnit: r.creator_ban ?? "",
     createdAt: r.created_at,
     updatedAt: r.updated_at,
     submittedAt: r.submitted_at,

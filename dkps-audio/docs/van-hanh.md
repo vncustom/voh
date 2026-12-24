@@ -51,8 +51,40 @@ Quay lại bản trước nếu bản mới lỗi: Cloudflare Dashboard → Work
 - Reset mật khẩu → user về mật khẩu mặc định và phải đổi ở lần đăng nhập kế.
 - Admin quên mật khẩu: `node scripts/set-password.mjs` (đặt thẳng vào D1).
 - Admin của app là các user trong biến `ADMIN_USERS` (file `wrangler.jsonc`), hiện là `lyhan`. Thêm admin: sửa biến rồi deploy.
-- Khuyến nghị: mỗi người đúng một vai trò duyệt; admin cũng duyệt được cả 3 suất khi cần.
 - Đăng nhập sai 5 lần → khóa 15 phút. Muốn mở sớm: **Reset MK** cho user đó.
+
+### Nhập danh sách user từ Excel (`Danh sách_user.csv`)
+
+1. **Sửa file trong Excel.** Giữ nguyên dòng tiêu đề:
+   `username, full_name, ds_ban, ds_phong, ds_to, bac_vtvl, ds_vai_tro, JobTitles, Email, phone`
+   - `username`: tên đăng nhập (chữ, số, `. _ @ -`), không trùng. App tự đổi thành chữ thường.
+   - `full_name`: họ tên có dấu. Dòng nào đang để trùng tên đăng nhập thì sửa lại.
+   - `ds_ban`: đơn vị, phải viết **giống hệt nhau** cho người cùng đơn vị. Ban Chương trình là `Ban CT`.
+   - `ds_vai_tro`: quyết định quyền duyệt (bảng dưới).
+   - Xóa các dòng tài khoản dùng chung / thử nghiệm (`admin`, `user…`, `Test…`): tài khoản có chức vụ mà còn mật khẩu mặc định là duyệt được phiếu.
+2. **Lưu đúng định dạng:** *File → Save As → CSV UTF-8 (Comma delimited) (\*.csv)*. Lưu kiểu "CSV (Comma delimited)" thường sẽ hỏng dấu tiếng Việt (app sẽ từ chối).
+3. Đăng nhập admin → **Người dùng** → **Import CSV** → chọn file → **Import … dòng**. Chạy lại nhiều lần được: user đã có chỉ được cập nhật hồ sơ, không đổi mật khẩu, vai trò, trạng thái.
+4. **Gán vai trò:** tick chọn user → *Gán vai trò hàng loạt*:
+   - `Biên tập audio`: người tạo phiếu / upload.
+   - `MOD`: người nhập AssetForm ID và Title Etere.
+   - `Ban phụ trách`: chỉ cần gán cho người duyệt mà file CSV chưa ghi chức vụ lãnh đạo. Người có chức vụ trưởng/phó đã tự có quyền (cột *Vai trò* ghi "theo chức vụ"); muốn bỏ thì sửa `ds_vai_tro`.
+   - Admin của app (`lyhan`) không thuộc đơn vị nào: import bỏ qua đơn vị/chức vụ của tài khoản này.
+5. User đăng nhập bằng mật khẩu mặc định (secret `DEFAULT_PASSWORD`) và bị buộc đổi ngay.
+
+Lưu ý: import lại sẽ **ghi đè** họ tên, đơn vị, chức vụ đã sửa trên web bằng giá trị trong file.
+
+### Ai duyệt phiếu
+
+Ba suất duyệt song song; cả ba Đạt thì phiếu được duyệt, một suất Không đạt là trả lại. Không ai được duyệt phiếu của chính mình.
+
+| Suất | Người được duyệt (một người bất kỳ trong nhóm) | Ví dụ |
+|---|---|---|
+| Duyệt nội dung | Ban phụ trách **cùng `ds_ban` với người tạo** | Lương Vũ Phong duyệt phiếu của Trần Văn Khánh |
+| Kiểm tra phát sóng | `ds_ban` = `Ban CT`, `ds_vai_tro` = `nhan_vien` | Phạm Khắc Phục |
+| Duyệt phát sóng | Ban phụ trách của `Ban CT` | Ngô Thị Hồng |
+
+"Ban phụ trách" = `ds_vai_tro` là `truong_ban`, `pho_ban`, `truong_phong`, `pho_phong`, `GĐ Trung tâm` hoặc `Phó Giám đốc TT`, hoặc được gán vai trò **Ban phụ trách**.
+Admin duyệt được cả 3 suất (trừ phiếu của mình).
 
 ## 4. Sao lưu và khôi phục
 
@@ -138,8 +170,11 @@ Cloudflare tự cấp chứng chỉ HTTPS. Sau đó có thể tắt địa chỉ
 ## 10. Hướng dẫn nhanh cho từng vai trò
 
 **Biên tập audio:** bấm **Upload** (hệ thống cấp mã `A<số>`) → điền kênh, chương trình, tiêu đề (≤ 22 từ), giới thiệu, ngày, giờ → upload kịch bản `.doc/.docx` và file `.mp3` (thời lượng tự điền) → **Gửi duyệt**.
+Phải chọn kênh trước khi upload: tên file được gắn thêm `_kênh_ngàygiờ` (vd `tenchuongtrinh_fm999_20261217104810.mp3`, giờ Việt Nam); đổi kênh thì tên file đổi theo.
 Phiếu bị trả lại sẽ có nhận xét màu đỏ ở đầu phiếu: sửa rồi gửi lại, cả 3 người duyệt lại từ đầu.
 
-**Người kiểm duyệt (3 suất: biên tập kiểm duyệt, nội dung, phát sóng):** menu **Kiểm duyệt** → mở phiếu, nghe mp3, đọc kịch bản → **Đạt** hoặc **Không đạt** (bắt buộc nhận xét). Một suất Không đạt là phiếu bị trả lại ngay. Kết quả không sửa lại được.
+**MOD:** **Quản lý phiếu** → tick *Chưa nhập mã Etere* → **Lọc** → mở phiếu → khung *Mã Etere* nhập **AssetForm ID** và **Title Etere** → **Lưu**. Người tạo phiếu không nhập được (kể cả khi có vai trò MOD).
+
+**Người duyệt:** menu **Kiểm duyệt** → mở phiếu, nghe mp3, đọc kịch bản → **Đạt** hoặc **Không đạt** (bắt buộc nhận xét). Kết quả không sửa lại được.
 
 **Mọi người:** **Lịch phát sóng** xem theo tuần/ngày/lịch biểu và theo kênh; bấm vào chương trình để xem chi tiết, nghe và tải mp3 (khi được phép).

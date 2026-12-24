@@ -26,6 +26,8 @@ interface LoginRow {
   active: number;
   must_change_pw: number;
   session_ver: number;
+  ds_ban: string;
+  ds_vai_tro: string;
   pw_hash: string;
   failed_count: number;
   locked_until: string;
@@ -71,7 +73,7 @@ auth.post("/login", async (c) => {
   }
 
   const u = await c.env.DB.prepare(
-    `SELECT u.username, u.full_name, u.active, u.must_change_pw, u.session_ver, u.pw_hash, u.failed_count, u.locked_until,
+    `SELECT u.username, u.full_name, u.active, u.must_change_pw, u.session_ver, u.ds_ban, u.ds_vai_tro, u.pw_hash, u.failed_count, u.locked_until,
             (SELECT group_concat(role) FROM user_roles ur WHERE ur.username = u.username) AS roles
        FROM users u WHERE u.username = ?`,
   )

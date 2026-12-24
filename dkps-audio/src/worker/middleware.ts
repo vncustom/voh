@@ -1,7 +1,8 @@
 import type { Context, MiddlewareHandler } from "hono";
 import { getCookie } from "hono/cookie";
-import { ROLES, type AppEnv, type Role, type SessionUser } from "./env";
+import { REVIEW_SLOTS, ROLES, type AppEnv, type Role, type SessionUser } from "./env";
 import { verifySession } from "./lib/crypto";
+import { reviewSlotsFor } from "./lib/org";
 
 export const SESSION_COOKIE = "dkps_sid";
 export const SESSION_TTL_SEC = 7 * 24 * 3600;
@@ -14,6 +15,8 @@ interface UserRow {
   active: number;
   must_change_pw: number;
   session_ver: number;
+  ds_ban: string;
+  ds_vai_tro: string;
   roles: string | null;
 }
 
@@ -27,7 +30,14 @@ export function adminList(env: AppEnv["Bindings"]): string[] {
 export function toSessionUser(env: AppEnv["Bindings"], r: UserRow): SessionUser {
   const roles = new Set<Role>((r.roles ?? "").split(",").filter((x): x is Role => (ROLES as readonly string[]).includes(x)));
   if (adminList(env).includes(r.username)) roles.add("admin");
-  return { username: r.username, fullName: r.full_name, roles: [...roles], mustChangePw: r.must_change_pw === 1 };
+  return {
+    username: r.username,
+    fullName: r.full_name,
+    roles: [...roles],
+    mustChangePw: r.must_change_pw === 1,
+    dsBan: r.ds_ban,
+    reviewSlots: roles.has("admin") ? [...REVIEW_SLOTS] : reviewSlotsFor(r.ds_ban, r.ds_vai_tro, roles.has("ban_phu_trach")),
+  };
 }
 
 /** Đọc cookie phiên, đối chiếu DB (user còn hoạt động, session_ver khớp). */
@@ -37,7 +47,7 @@ export async function loadSessionUser(c: Context<AppEnv>): Promise<SessionUser |
   const p = await verifySession(c.env.SESSION_SECRET, token);
   if (!p) return null;
   const r = await c.env.DB.prepare(
-    `SELECT u.username, u.full_name, u.active, u.must_change_pw, u.session_ver,
+    `SELECT u.username, u.full_name, u.active, u.must_change_pw, u.session_ver, u.ds_ban, u.ds_vai_tro,
             (SELECT group_concat(role) FROM user_roles ur WHERE ur.username = u.username) AS roles
        FROM users u WHERE u.username = ?`,
   )

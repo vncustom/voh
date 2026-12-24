@@ -20,13 +20,12 @@ import Spike from "./Spike";
 import type { Role } from "./api";
 import { useSearchParams } from "react-router-dom";
 
-const REVIEW_ROLES: Role[] = ["bien_tap_kiem_duyet", "kiem_duyet_noi_dung", "kiem_duyet_phat_song"];
-
 const qc = new QueryClient({ defaultOptions: { queries: { refetchOnWindowFocus: false } } });
 
-function Guard({ roles, children }: { roles?: Role[]; children: React.ReactNode }) {
-  const { has } = useAuth();
-  if (roles && !has(...roles)) return <Result status="403" title="Không có quyền truy cập" />;
+// review: người có suất duyệt cũng được vào (cùng với các vai trò trong roles, nếu có)
+function Guard({ roles, review, children }: { roles?: Role[]; review?: boolean; children: React.ReactNode }) {
+  const { has, canReview } = useAuth();
+  if ((roles || review) && !(review && canReview) && !has(...(roles ?? []))) return <Result status="403" title="Không có quyền truy cập" />;
   return <>{children}</>;
 }
 
@@ -48,10 +47,10 @@ function Gate() {
         <Route path="upload/mine" element={<Guard roles={["bien_tap_audio"]}><MyForms /></Guard>} />
         <Route path="upload/:id" element={<Guard roles={["bien_tap_audio"]}><UploadForm /></Guard>} />
         <Route path="upload" element={<Navigate to="/upload/new" replace />} />
-        <Route path="review" element={<Guard roles={REVIEW_ROLES}><Review /></Guard>} />
-        <Route path="review/:id" element={<Guard roles={REVIEW_ROLES}><ReviewDetail /></Guard>} />
+        <Route path="review" element={<Guard review><Review /></Guard>} />
+        <Route path="review/:id" element={<Guard review roles={["mod"]}><ReviewDetail /></Guard>} />
         <Route path="schedule" element={<Suspense fallback={<Spin />}><Schedule /></Suspense>} />
-        <Route path="forms" element={<Guard roles={REVIEW_ROLES}><AllForms /></Guard>} />
+        <Route path="forms" element={<Guard review roles={["mod"]}><AllForms /></Guard>} />
         <Route path="storage" element={<Guard roles={[]}><Storage /></Guard>} />
         <Route path="catalog" element={<Guard roles={[]}><Catalog /></Guard>} />
         <Route path="audit" element={<Guard roles={[]}><Audit /></Guard>} />

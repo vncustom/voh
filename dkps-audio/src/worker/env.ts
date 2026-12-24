@@ -10,20 +10,20 @@ export interface Env extends DropboxEnv {
   SPIKE_KEY: string; // chỉ dùng cho M0; xóa sau khi chốt phương án upload
 }
 
-export const ROLES = [
-  "admin",
-  "bien_tap_audio",
-  "bien_tap_kiem_duyet",
-  "kiem_duyet_noi_dung",
-  "kiem_duyet_phat_song",
-] as const;
+export const ROLES = ["admin", "bien_tap_audio", "ban_phu_trach", "mod"] as const; // mod: nhập AssetForm ID / Title Etere
 export type Role = (typeof ROLES)[number];
+
+// Ba suất duyệt song song. Quyền duyệt suy ra từ đơn vị + chức vụ (hoặc vai trò ban_phu_trach), xem lib/org.ts.
+export const REVIEW_SLOTS = ["noi_dung", "kiem_tra_ps", "duyet_ps"] as const;
+export type Slot = (typeof REVIEW_SLOTS)[number];
 
 export interface SessionUser {
   username: string;
   fullName: string;
   roles: Role[];
   mustChangePw: boolean;
+  dsBan: string;
+  reviewSlots: Slot[]; // admin: cả 3
 }
 
 export type AppEnv = { Bindings: Env; Variables: { user: SessionUser } };

@@ -2,9 +2,11 @@ import { Hono, type Context } from "hono";
 import type { AppEnv } from "../env";
 import { auditStmt, authRequired, csrf, nowIso, requireRole } from "../middleware";
 import {
-  FORM_SELECT, canEdit, canView, isReviewer, computeAir, countWords, findConflicts, formDto, isValidDate, isValidTime,
-  parseFormId, todayVN, type FormRow,
+  FORM_FROM, FORM_SELECT, canEdit, canEditEtere, canView, isReviewer, computeAir, countWords, findConflicts, formDto, isValidDate, isValidTime,
+  parseFormId, slotsFor, suffixedName, todayVN, type FormRow,
 } from "../lib/forms";
+import { hasContentApprover } from "../lib/org";
+import { dropbox } from "../storage/dropbox";
 
 export const forms = new Hono<AppEnv>();
 forms.use("*", csrf, authRequired());
@@ -92,7 +94,14 @@ function listQuery(c: Context<AppEnv>, ownOnly: boolean) {
   } else if (!me.roles.includes("admin")) {
     where.push("(f.status <> 'nhap' OR f.created_by = ?)");
     binds.push(me.username);
+    // Ban phụ trách các đơn vị khác Ban Chương trình chỉ thấy phiếu của đơn vị mình
+    const seesAll = me.roles.includes("mod") || me.reviewSlots.some((s) => s !== "noi_dung");
+    if (!seesAll) {
+      where.push("(u.ds_ban = ? OR f.created_by = ?)");
+      binds.push(me.dsBan, me.username);
+    }
   }
+  if (q("etere") === "missing") where.push("(f.etere_asset_id = '' OR f.etere_title = '') AND f.status NOT IN ('nhap','huy')");
   if (q("status")) { where.push("f.status = ?"); binds.push(q("status")); }
   if (q("channel")) { where.push("c.code = ?"); binds.push(q("channel")); }
   if (q("creator")) { where.push("f.created_by = ?"); binds.push(q("creator").toLowerCase()); }
@@ -100,19 +109,17 @@ function listQuery(c: Context<AppEnv>, ownOnly: boolean) {
   if (q("to") && isValidDate(q("to"))) { where.push("f.air_date <= ?"); binds.push(q("to")); }
   if (q("q")) {
     const like = `%${q("q").replace(/[%_\\]/g, (m) => `\\${m}`)}%`;
-    where.push("(f.asset_form_id LIKE ? ESCAPE '\\' OR f.title LIKE ? ESCAPE '\\' OR p.name LIKE ? ESCAPE '\\' OR u.full_name LIKE ? ESCAPE '\\' OR f.radio_no LIKE ? ESCAPE '\\')");
-    binds.push(like, like, like, like, like);
+    where.push("(f.asset_form_id LIKE ? ESCAPE '\\' OR f.title LIKE ? ESCAPE '\\' OR p.name LIKE ? ESCAPE '\\' OR u.full_name LIKE ? ESCAPE '\\' OR f.radio_no LIKE ? ESCAPE '\\' OR f.etere_asset_id LIKE ? ESCAPE '\\' OR f.etere_title LIKE ? ESCAPE '\\')");
+    binds.push(like, like, like, like, like, like, like);
   }
   return { sql: where.length ? ` WHERE ${where.join(" AND ")}` : "", binds };
 }
-
-const LIST_FROM = `FROM asset_forms f LEFT JOIN channels c ON c.id = f.channel_id LEFT JOIN programs p ON p.id = f.program_id LEFT JOIN users u ON u.username = f.created_by`;
 
 forms.get("/", async (c) => {
   const me = c.get("user");
   const scope = c.req.query("scope") ?? "mine";
   if (scope !== "mine" && scope !== "all") return c.json({ error: "Tham số không hợp lệ" }, 400);
-  if (scope === "all" && !isReviewer(me)) return c.json({ error: "forbidden" }, 403);
+  if (scope === "all" && !isReviewer(me) && !me.roles.includes("mod")) return c.json({ error: "forbidden" }, 403);
   const { sql, binds } = listQuery(c, scope === "mine");
 
   if (scope === "mine") {
@@ -123,7 +130,7 @@ forms.get("/", async (c) => {
   const page = Math.max(Number(c.req.query("page")) || 1, 1);
   const [rows, total] = await c.env.DB.batch([
     c.env.DB.prepare(`${FORM_SELECT}${sql} ORDER BY f.seq DESC LIMIT ? OFFSET ?`).bind(...binds, pageSize, (page - 1) * pageSize),
-    c.env.DB.prepare(`SELECT COUNT(*) AS n ${LIST_FROM}${sql}`).bind(...binds),
+    c.env.DB.prepare(`SELECT COUNT(*) AS n ${FORM_FROM}${sql}`).bind(...binds),
   ]);
   return c.json({ forms: (rows.results as FormRow[]).map(formDto), total: (total.results[0] as { n: number }).n, page, pageSize });
 });
@@ -131,16 +138,16 @@ forms.get("/", async (c) => {
 // Xuất CSV (mở được bằng Excel) theo cùng bộ lọc, tối đa 5000 dòng
 forms.get("/export", async (c) => {
   const me = c.get("user");
-  if (!isReviewer(me)) return c.json({ error: "forbidden" }, 403);
+  if (!isReviewer(me) && !me.roles.includes("mod")) return c.json({ error: "forbidden" }, 403);
   const { sql, binds } = listQuery(c, false);
   const { results } = await c.env.DB.prepare(`${FORM_SELECT}${sql} ORDER BY f.seq DESC LIMIT 5000`).bind(...binds).all<FormRow>();
   const label: Record<string, string> = { nhap: "Nháp", cho_duyet: "Chờ duyệt", da_duyet: "Đã duyệt", tra_lai: "Bị trả lại", huy: "Đã hủy" };
   const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
   const csvText = (s: string) => (/^[=+\-@]/.test(s) ? `'${s}` : s);
   const dur = (s: number | null) => (s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "");
-  const lines = [["Mã phiếu", "Kênh", "Chương trình", "Tiêu đề", "Ngày phát sóng", "Số radio", "Giờ bắt đầu", "Giờ kết thúc", "Thời lượng (phút:giây)", "Trạng thái", "Người tạo", "Gửi duyệt lúc (UTC)"].map(esc).join(",")];
+  const lines = [["Mã phiếu", "Kênh", "Chương trình", "Tiêu đề", "Ngày phát sóng", "Số radio", "Giờ bắt đầu", "Giờ kết thúc", "Thời lượng (phút:giây)", "Trạng thái", "Người tạo", "Gửi duyệt lúc (UTC)", "AssetForm ID", "Title Etere"].map(esc).join(",")];
   for (const r of results) {
-    lines.push([r.asset_form_id, r.channel_name, r.program_name, r.title, r.air_date, csvText(r.radio_no), r.air_time, r.air_end?.slice(11, 16), dur(r.duration_sec), label[r.status] ?? r.status, r.creator_name || r.created_by, r.submitted_at].map(esc).join(","));
+    lines.push([r.asset_form_id, r.channel_name, r.program_name, r.title, r.air_date, csvText(r.radio_no), r.air_time, r.air_end?.slice(11, 16), dur(r.duration_sec), label[r.status] ?? r.status, r.creator_name || r.created_by, r.submitted_at, csvText(r.etere_asset_id), csvText(r.etere_title)].map(esc).join(","));
   }
   return new Response("\uFEFF" + lines.join("\r\n"), {
     headers: {
@@ -160,7 +167,7 @@ forms.get("/:id", async (c) => {
 
   const [files, reviews] = await c.env.DB.batch([
     c.env.DB.prepare(
-      `SELECT id, kind, version, original_name, size_bytes, duration_sec, uploaded_by, uploaded_at
+      `SELECT id, kind, version, COALESCE(NULLIF(file_name, ''), original_name) AS name, size_bytes, duration_sec, uploaded_by, uploaded_at
          FROM asset_files WHERE asset_seq = ? AND is_current = 1 AND status = 'ready'`,
     ).bind(f.seq),
     c.env.DB.prepare(
@@ -171,7 +178,7 @@ forms.get("/:id", async (c) => {
   const fileDto = (kind: string) => {
     const r = (files.results as Record<string, unknown>[]).find((x) => x.kind === kind);
     return r
-      ? { id: r.id, name: r.original_name, size: r.size_bytes, version: r.version, durationSec: r.duration_sec, uploadedBy: r.uploaded_by, uploadedAt: r.uploaded_at }
+      ? { id: r.id, name: r.name, size: r.size_bytes, version: r.version, durationSec: r.duration_sec, uploadedBy: r.uploaded_by, uploadedAt: r.uploaded_at }
       : null;
   };
   let conflicts: unknown[] = [];
@@ -182,6 +189,8 @@ forms.get("/:id", async (c) => {
     form: {
       ...formDto(f),
       canEdit: canEdit(me, f),
+      canEditEtere: canEditEtere(me, f),
+      mySlots: f.status === "cho_duyet" ? slotsFor(me, f) : [],
       files: { script: fileDto("script"), tape: fileDto("tape") },
       reviews: (reviews.results as Record<string, unknown>[]).map((r) => ({
         round: r.round, slot: r.slot, result: r.result, reviewer: r.reviewer, reviewerName: r.reviewer_name, comment: r.comment, reviewedAt: r.reviewed_at,
@@ -262,6 +271,26 @@ forms.patch("/:id", requireRole("bien_tap_audio"), async (c) => {
     }
   }
 
+  if (next.channelId !== f.channel_id) {
+    const { results: files } = await c.env.DB.prepare(
+      "SELECT id, original_name, dropbox_path, uploaded_at FROM asset_files WHERE asset_seq = ? AND is_current = 1 AND status = 'ready'",
+    )
+      .bind(f.seq)
+      .all<{ id: number; original_name: string; dropbox_path: string; uploaded_at: string }>();
+    if (files.length) {
+      const ch = await c.env.DB.prepare("SELECT code FROM channels WHERE id = ?").bind(next.channelId).first<{ code: string }>();
+      if (!ch) return c.json({ error: "Phiếu đã có file nên không được bỏ trống kênh sóng" }, 400);
+      for (const file of files) {
+        const name = suffixedName(file.original_name, ch.code, file.uploaded_at);
+        const path = `/${f.asset_form_id}/${name}`;
+        if (path.toLowerCase() === file.dropbox_path.toLowerCase()) continue;
+        const moved = await dropbox.move(c.env, file.dropbox_path, path);
+        // ghi ngay từng file để CSDL luôn khớp Dropbox nếu file sau bị lỗi
+        await c.env.DB.prepare("UPDATE asset_files SET dropbox_path = ?, file_name = ? WHERE id = ?").bind(moved.metadata.path_display || path, name, file.id).run();
+      }
+    }
+  }
+
   const now = nowIso();
   await c.env.DB.batch([
     c.env.DB.prepare(
@@ -271,6 +300,25 @@ forms.patch("/:id", requireRole("bien_tap_audio"), async (c) => {
     auditStmt(c.env.DB, me.username, "form_update", "form", f.asset_form_id, { fields: Object.keys(b) }),
   ]);
   return c.json({ ok: true, airStart: air.start, airEnd: air.end, conflicts });
+});
+
+// ---- Mã Etere: chỉ MOD (hoặc admin) và không phải người tạo phiếu ---------------------------------
+forms.patch("/:id/etere", requireRole("mod"), async (c) => {
+  const me = c.get("user");
+  const f = await loadForm(c, c.req.param("id"));
+  if (!f) return c.json({ error: "Không tìm thấy phiếu" }, 404);
+  if (f.created_by === me.username) return c.json({ error: "Người tạo phiếu không được nhập AssetForm ID và Title Etere" }, 403);
+  if (!canEditEtere(me, f)) return c.json({ error: "Chỉ nhập được cho phiếu đã gửi duyệt và chưa hủy" }, 409);
+  const b = await readJson(c);
+  const assetId = str(b.etereAssetId, 100);
+  const title = str(b.etereTitle, 300);
+  await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE asset_forms SET etere_asset_id = ?, etere_title = ?, updated_by = ?, updated_at = ? WHERE seq = ?").bind(
+      assetId, title, me.username, nowIso(), f.seq,
+    ),
+    auditStmt(c.env.DB, me.username, "form_etere", "form", f.asset_form_id, { assetId, title }),
+  ]);
+  return c.json({ ok: true });
 });
 
 // ---- Gửi duyệt ---------------------------------------------------------------------------------
@@ -291,6 +339,9 @@ forms.post("/:id/submit", requireRole("bien_tap_audio"), async (c) => {
   if (!f.has_tape) missing.push("File tape (mp3)");
   else if (!f.duration_sec) missing.push("Thời lượng (chưa đọc được từ file mp3)");
   if (missing.length) return c.json({ error: `Chưa đủ thông tin: ${missing.join(", ")}`, missing }, 400);
+  if (!(await hasContentApprover(c.env.DB, f.creator_ban ?? "", f.created_by))) {
+    return c.json({ error: `Đơn vị "${f.creator_ban || "chưa khai báo"}" của người tạo chưa có Ban phụ trách để duyệt nội dung, liên hệ admin` }, 400);
+  }
 
   const now = nowIso();
   // Chặn trùng giờ nguyên tử trong một câu UPDATE (quy tắc 6c)
@@ -306,7 +357,7 @@ forms.post("/:id/submit", requireRole("bien_tap_audio"), async (c) => {
     c.env.DB.prepare(
       `INSERT INTO reviews (asset_seq, round, slot)
          SELECT f.seq, f.round, s.slot FROM asset_forms f,
-                (SELECT 'bt_kiem_duyet' AS slot UNION ALL SELECT 'noi_dung' UNION ALL SELECT 'phat_song') s
+                (SELECT 'noi_dung' AS slot UNION ALL SELECT 'kiem_tra_ps' UNION ALL SELECT 'duyet_ps') s
           WHERE f.seq = ? AND f.status = 'cho_duyet' AND f.submitted_at = ?`,
     ).bind(f.seq, now),
     c.env.DB.prepare(

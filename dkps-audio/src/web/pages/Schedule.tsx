@@ -9,10 +9,10 @@ import interactionPlugin from "@fullcalendar/interaction";
 import viLocale from "@fullcalendar/core/locales/vi";
 import type { EventInput } from "@fullcalendar/core";
 import dayjs from "dayjs";
-import { api } from "../api";
+import { SLOTS, SLOT_LABEL, api } from "../api";
 import { useAuth } from "../auth";
 import { STATUS, fmtDuration, fmtSize } from "../upload";
-import { RESULT, SLOT_LABEL } from "./Review";
+import { RESULT } from "./Review";
 import { ScriptViewer } from "../ScriptViewer";
 import { WaveformPlayer } from "../waveform";
 
@@ -25,7 +25,8 @@ interface Detail {
   durationSec: number | null; status: string; round: number; creatorName: string; submittedAt: string; radioNo: string;
   files: { script: { id: number; name: string; size: number } | null; tape: { id: number; name: string; size: number } | null };
   reviews: { slot: string; result: string; reviewerName: string; comment: string; reviewedAt: string }[];
-  canEdit: boolean; canReview: boolean; canViewFiles: boolean;
+  canEdit: boolean; canReview: boolean; canOpenReview: boolean; canViewFiles: boolean;
+  etereAssetId: string; etereTitle: string;
 }
 
 const COLOR: Record<string, { bg: string; border: string; text: string }> = {
@@ -144,12 +145,12 @@ export default function Schedule() {
         }}
         noEventsContent="Không có chương trình nào"
       />
-      <DetailDrawer id={open} onClose={() => update({ form: null })} canReviewRole={has("bien_tap_kiem_duyet", "kiem_duyet_noi_dung", "kiem_duyet_phat_song")} />
+      <DetailDrawer id={open} onClose={() => update({ form: null })} />
     </>
   );
 }
 
-function DetailDrawer({ id, onClose, canReviewRole }: { id: string | null; onClose: () => void; canReviewRole: boolean }) {
+function DetailDrawer({ id, onClose }: { id: string | null; onClose: () => void }) {
   const q = useQuery({ queryKey: ["sched-detail", id], enabled: !!id, queryFn: () => api<{ form: Detail }>(`/api/schedule/${id}`) });
   const f = q.data?.form;
   const st = f ? STATUS[f.status] : null;
@@ -171,6 +172,8 @@ function DetailDrawer({ id, onClose, canReviewRole }: { id: string | null; onClo
             <Descriptions.Item label="Chương trình">{f.programName}</Descriptions.Item>
             <Descriptions.Item label="Người tạo">{f.creatorName}</Descriptions.Item>
             {f.radioNo && <Descriptions.Item label="Số radio">{f.radioNo}</Descriptions.Item>}
+            {f.etereAssetId && <Descriptions.Item label="AssetForm ID">{f.etereAssetId}</Descriptions.Item>}
+            {f.etereTitle && <Descriptions.Item label="Title Etere">{f.etereTitle}</Descriptions.Item>}
             {f.sapo && <Descriptions.Item label="Giới thiệu"><span style={{ whiteSpace: "pre-wrap" }}>{f.sapo}</span></Descriptions.Item>}
           </Descriptions>
 
@@ -178,12 +181,12 @@ function DetailDrawer({ id, onClose, canReviewRole }: { id: string | null; onClo
             <div>
               <Typography.Text strong>Người duyệt</Typography.Text>
               <div style={{ marginTop: 6, display: "grid", gap: 6 }}>
-                {["bt_kiem_duyet", "noi_dung", "phat_song"].map((s) => {
+                {SLOTS.map((s) => {
                   const r = f.reviews.find((x) => x.slot === s);
                   const res = RESULT[r?.result ?? "chua"];
                   return (
                     <div key={s} style={{ display: "flex", gap: 8, alignItems: "baseline", flexWrap: "wrap" }}>
-                      <span style={{ width: 120 }}>{SLOT_LABEL[s]}</span>
+                      <span style={{ width: 140 }}>{SLOT_LABEL[s]}</span>
                       <Tag color={res.color} style={{ margin: 0 }}>{res.label}</Tag>
                       {r && r.result !== "chua" && <Typography.Text type="secondary" style={{ fontSize: 12 }}>{r.reviewerName} · {new Date(r.reviewedAt).toLocaleString("vi-VN")}</Typography.Text>}
                     </div>
@@ -218,7 +221,7 @@ function DetailDrawer({ id, onClose, canReviewRole }: { id: string | null; onClo
 
           <Space>
             {f.canEdit && <Link to={`/upload/${f.id}`}><Button type="primary">Mở phiếu</Button></Link>}
-            {canReviewRole && f.status !== "nhap" && <Link to={`/review/${f.id}`}><Button type={f.canReview ? "primary" : "default"}>{f.canReview ? "Đi tới duyệt" : "Xem trang duyệt"}</Button></Link>}
+            {f.canOpenReview && <Link to={`/review/${f.id}`}><Button type={f.canReview ? "primary" : "default"}>{f.canReview ? "Đi tới duyệt" : "Xem trang duyệt"}</Button></Link>}
           </Space>
         </Space>
       )}

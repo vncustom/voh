@@ -9,6 +9,7 @@ interface AuthCtx {
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
   has: (...roles: Role[]) => boolean;
+  canReview: boolean; // có suất duyệt (theo đơn vị + chức vụ)
 }
 
 const Ctx = createContext<AuthCtx>(null!);
@@ -48,6 +49,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await qc.invalidateQueries({ queryKey: ["me"] });
     },
     has: (...roles) => !!user && (user.roles.includes("admin") || roles.some((r) => user.roles.includes(r))),
+    canReview: !!user && user.reviewSlots.length > 0,
   };
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }

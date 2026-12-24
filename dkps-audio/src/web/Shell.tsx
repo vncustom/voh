@@ -4,16 +4,15 @@ import { useQuery } from "@tanstack/react-query";
 import { Badge, Button, Dropdown, Layout, Menu, Space, Typography } from "antd";
 import { AppstoreOutlined, HistoryOutlined, ProfileOutlined, CalendarOutlined, CloudUploadOutlined, DatabaseOutlined, FileTextOutlined, SafetyCertificateOutlined, TeamOutlined, UserOutlined } from "@ant-design/icons";
 import { useAuth } from "./auth";
-import { ROLE_LABEL, api } from "./api";
+import { ROLE_LABEL, SLOT_LABEL, api } from "./api";
 
 const { Header, Sider, Content } = Layout;
 
 export default function Shell() {
-  const { user, has, logout } = useAuth();
+  const { user, has, canReview, logout } = useAuth();
   const loc = useLocation();
   const [collapsed, setCollapsed] = useState(false);
 
-  const canReview = has("bien_tap_kiem_duyet", "kiem_duyet_noi_dung", "kiem_duyet_phat_song");
   const pending = useQuery({
     queryKey: ["review", "count"],
     queryFn: () => api<{ count: number }>("/api/review/count"),
@@ -24,13 +23,13 @@ export default function Shell() {
   const items = [
     has("bien_tap_audio") && { key: "/upload/new", icon: <CloudUploadOutlined />, label: <Link to="/upload/new">Upload</Link> },
     has("bien_tap_audio") && { key: "/upload/mine", icon: <FileTextOutlined />, label: <Link to="/upload/mine">Phiếu của tôi</Link> },
-    has("bien_tap_kiem_duyet", "kiem_duyet_noi_dung", "kiem_duyet_phat_song") && {
+    canReview && {
       key: "/review",
       icon: <SafetyCertificateOutlined />,
       label: <Link to="/review">Kiểm duyệt <Badge count={pending.data?.count ?? 0} size="small" /></Link>,
     },
     { key: "/schedule", icon: <CalendarOutlined />, label: <Link to="/schedule">Lịch phát sóng</Link> },
-    canReview && { key: "/forms", icon: <ProfileOutlined />, label: <Link to="/forms">Quản lý phiếu</Link> },
+    (canReview || has("mod")) && { key: "/forms", icon: <ProfileOutlined />, label: <Link to="/forms">Quản lý phiếu</Link> },
     has() && { key: "/catalog", icon: <AppstoreOutlined />, label: <Link to="/catalog">Danh mục</Link> },
     has() && { key: "/storage", icon: <DatabaseOutlined />, label: <Link to="/storage">Storage</Link> },
     has() && { key: "/audit", icon: <HistoryOutlined />, label: <Link to="/audit">Nhật ký</Link> },
@@ -61,7 +60,7 @@ export default function Shell() {
               <Space size={6}>
                 <span>{user?.fullName || user?.username}</span>
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  {user?.roles.map((r) => ROLE_LABEL[r]).join(", ")}
+                  {[...(user?.roles.map((r) => ROLE_LABEL[r]) ?? []), ...(user && !has() ? user.reviewSlots.map((s) => SLOT_LABEL[s]) : [])].join(", ")}
                 </Typography.Text>
               </Space>
             </Button>

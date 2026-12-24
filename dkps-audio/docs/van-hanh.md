@@ -19,7 +19,6 @@ Tài liệu này dành cho người quản trị (`lyhan`). Cài đặt ban đ�
 | `DEFAULT_PASSWORD` | mật khẩu mặc định cho user mới/được reset (bị buộc đổi ngay lần đầu) |
 | `PASSWORD_PEPPER` | trộn vào mật khẩu trước khi băm. **Đặt một lần rồi không đổi**: đổi hoặc xóa là mọi mật khẩu riêng hết dùng được, phải reset |
 | `DROPBOX_APP_KEY`, `DROPBOX_APP_SECRET`, `DROPBOX_REFRESH_TOKEN` | kết nối Dropbox |
-| `PARTNER_API_KEY` | khóa cho app của đối tác đọc phiếu và ghi mã Etere, xem [doi-tac-api.md](doi-tac-api.md). Không đặt = API tắt |
 | `SPIKE_KEY` | chỉ cho trang thử nghiệm M0 `/spike`. **Nên xóa** sau khi upload đã chạy ổn (mục 6) |
 
 Không bao giờ gửi các giá trị này qua chat/email, không đưa vào git.
@@ -89,24 +88,16 @@ Admin và MOD duyệt được cả 3 suất của mọi Ban (trừ phiếu củ
 
 ## 3b. API cho app của đối tác
 
-Tài liệu giao cho đối tác: [doi-tac-api.md](doi-tac-api.md), script mẫu: [../partner/dkps_partner.py](../partner/dkps_partner.py).
+Tài liệu giao cho đối tác: [doi-tac-api.md](doi-tac-api.md). Giao kèm 2 file trong `partner/`: `dkps_partner.py` và `dkps_partner_gui.pyw`.
 
-**Cấp khóa** (chạy trên máy bạn, trong `dkps-audio`):
+Chỉ **máy đã đăng ký** mới gọi được API (tối đa 2 máy), không dùng API key.
 
-```powershell
-node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
-```
-```powershell
-npx wrangler secret put PARTNER_API_KEY
-```
+- **Đăng ký:** đối tác bấm **Sao chép mã máy** trong app và gửi cho bạn. Trên web, mở **Máy đối tác** (MOD và admin), đặt tên, dán mã, bấm **Đăng ký máy**. Nhờ đối tác đọc *Ký hiệu máy* để đối chiếu, tránh đăng ký nhầm mã do người khác gửi.
+- **Gỡ máy:** nút **Gỡ** cùng trang; máy đó mất quyền ngay.
+- **Theo dõi:** cột *Dùng gần nhất* và *IP gần nhất*; trang **Nhật ký**: `form_etere` (kèm tên máy), đăng ký / gỡ máy.
+- Ai có tài khoản MOD/admin đều đăng ký được máy, nên giữ mật khẩu các tài khoản này cẩn thận.
 
-Lệnh đầu in ra khóa; dán vào lệnh sau, rồi chuyển cho đối tác qua kênh riêng (không gửi email chung, không đưa vào git, không dán vào chat).
-
-- **Đổi khóa** (định kỳ hoặc nghi bị lộ): làm lại 2 lệnh trên; khóa cũ hết hiệu lực ngay.
-- **Tắt API:** `npx wrangler secret delete PARTNER_API_KEY`.
-- **Theo dõi:** trang **Nhật ký**, người dùng `partner`, hành động `form_etere` (chỉ ghi khi giá trị thay đổi; việc đọc không ghi).
-
-Người có khóa đọc được thông tin mọi phiếu đã gửi duyệt và ghi được 2 trường Etere; không tải được file, không duyệt, không sửa nội dung phiếu.
+Máy đã đăng ký đọc được thông tin mọi phiếu đã gửi duyệt và ghi được 2 trường Etere; không tải được file, không duyệt, không sửa nội dung phiếu.
 
 ## 4. Sao lưu và khôi phục
 

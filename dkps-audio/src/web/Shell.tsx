@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, Outlet, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Badge, Button, Dropdown, Layout, Menu, Space, Typography } from "antd";
-import { AppstoreOutlined, HistoryOutlined, ProfileOutlined, CalendarOutlined, CloudUploadOutlined, DatabaseOutlined, FileTextOutlined, SafetyCertificateOutlined, TeamOutlined, UserOutlined } from "@ant-design/icons";
+import { AppstoreOutlined, HistoryOutlined, ProfileOutlined, CalendarOutlined, CloudUploadOutlined, DatabaseOutlined, DesktopOutlined, FileTextOutlined, SafetyCertificateOutlined, TeamOutlined, UserOutlined } from "@ant-design/icons";
 import { useAuth } from "./auth";
 import { ROLE_LABEL, SLOT_LABEL, UPLOAD_ROLES, api } from "./api";
 
@@ -30,6 +30,7 @@ export default function Shell() {
     },
     { key: "/schedule", icon: <CalendarOutlined />, label: <Link to="/schedule">Lịch phát sóng</Link> },
     (canReview || has("mod")) && { key: "/forms", icon: <ProfileOutlined />, label: <Link to="/forms">Quản lý phiếu</Link> },
+    has("mod") && { key: "/devices", icon: <DesktopOutlined />, label: <Link to="/devices">Máy đối tác</Link> },
     has() && { key: "/catalog", icon: <AppstoreOutlined />, label: <Link to="/catalog">Danh mục</Link> },
     has() && { key: "/storage", icon: <DatabaseOutlined />, label: <Link to="/storage">Storage</Link> },
     has() && { key: "/audit", icon: <HistoryOutlined />, label: <Link to="/audit">Nhật ký</Link> },

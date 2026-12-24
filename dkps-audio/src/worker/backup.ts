@@ -40,6 +40,7 @@ export async function backupToDropbox(env: Env): Promise<BackupResult> {
                 is_current, uploaded_by, uploaded_at FROM asset_files`,
       ),
       reviews: await q("SELECT * FROM reviews"),
+      partner_devices: await q("SELECT * FROM partner_devices"),
       audit_log: await q("SELECT * FROM audit_log ORDER BY id DESC LIMIT 20000"),
     };
     const rows = Object.fromEntries(Object.entries(data).filter(([, v]) => Array.isArray(v)).map(([k, v]) => [k, (v as unknown[]).length]));

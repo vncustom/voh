@@ -9,7 +9,7 @@ Mọi lệnh chạy trong PowerShell tại thư mục `D:\Kythuat\voh\dkps-audio
 
 | Giữ lại | Xóa |
 |---|---|
-| User, vai trò, kênh sóng, chương trình | Phiếu, kết quả duyệt, thông tin file, nhật ký |
+| User, vai trò, kênh sóng, chương trình, máy đối tác | Phiếu, kết quả duyệt, thông tin file, nhật ký |
 | Secret trên Cloudflare, kết nối Dropbox | File mp3 / kịch bản thử và bản sao lưu thử trên Dropbox |
 
 ## 0. Báo mọi người ngừng dùng
@@ -75,7 +75,9 @@ Làm bước 3 và 4 liền nhau: chỉ xóa file mà giữ phiếu thì phiếu
    ```powershell
    npx wrangler secret put DEFAULT_PASSWORD
    ```
-6. Nếu còn secret `SPIKE_KEY` thì xóa (`npx wrangler secret list` để xem):
+6. **Máy đối tác** → gỡ các máy dùng để thử, chỉ giữ máy thật.
+7. Nếu từng đặt secret `PARTNER_API_KEY` (cách cũ) thì xóa: `npx wrangler secret delete PARTNER_API_KEY`.
+8. Nếu còn secret `SPIKE_KEY` thì xóa (`npx wrangler secret list` để xem):
    ```powershell
    npx wrangler secret delete SPIKE_KEY
    ```

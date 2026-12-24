@@ -2,11 +2,9 @@
 """Giao diện tra cứu phiếu phát sóng và ghi mã Etere (phần gọi API dùng chung với dkps_partner.py).
 
 Chạy: bấm đúp file này, hoặc: python dkps_partner_gui.pyw
-Chỉ cần Python 3.8+ (bộ cài python.org đã có sẵn Tkinter), không cài thêm thư viện.
+Chỉ cần Windows + Python 3.8+ (bộ cài python.org đã có sẵn Tkinter), không cài thêm thư viện.
 """
-import base64
 import ctypes
-import json
 import os
 import queue
 import sys
@@ -16,9 +14,8 @@ from datetime import date, datetime, timedelta
 from tkinter import font as tkfont, messagebox, ttk
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from dkps_partner import DkpsClient  # noqa: E402
+from dkps_partner import DEFAULT_URL, DkpsClient, device_id, machine_code  # noqa: E402
 
-DEFAULT_URL = "https://dkps-audio.htv-voh.workers.dev"
 CHANNELS = {
     "Tất cả kênh": "",
     "FM 99.9 MHz": "FM999",
@@ -87,59 +84,6 @@ def display(form):
     return out
 
 
-# ---- Ghi nhớ kết nối: API key được Windows mã hóa theo tài khoản đăng nhập (DPAPI) ----------------
-CAN_REMEMBER = sys.platform == "win32"
-
-
-def config_path():
-    return os.path.join(os.environ.get("APPDATA", os.path.expanduser("~")), "dkps-partner", "config.json")
-
-
-class _Blob(ctypes.Structure):
-    _fields_ = [("size", ctypes.c_uint32), ("data", ctypes.POINTER(ctypes.c_char))]
-
-
-def dpapi(data, protect):
-    buf = ctypes.create_string_buffer(data, len(data))
-    src = _Blob(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char)))
-    dst = _Blob()
-    fn = ctypes.windll.crypt32.CryptProtectData if protect else ctypes.windll.crypt32.CryptUnprotectData
-    if not fn(ctypes.byref(src), None, None, None, None, 0, ctypes.byref(dst)):
-        raise OSError("Windows không mã hóa / giải mã được khóa")
-    try:
-        return ctypes.string_at(dst.data, dst.size)
-    finally:
-        ctypes.windll.kernel32.LocalFree(dst.data)
-
-
-def load_config():
-    """Trả về (url, key, đã_ghi_nhớ). Biến môi trường DKPS_URL / DKPS_API_KEY được ưu tiên."""
-    url, key, remembered = "", "", False
-    if CAN_REMEMBER:
-        try:
-            with open(config_path(), encoding="utf-8") as f:
-                saved = json.load(f)
-            url = saved.get("url", "")
-            key = dpapi(base64.b64decode(saved["key"]), protect=False).decode("utf-8")
-            remembered = True
-        except (OSError, ValueError, KeyError):
-            pass
-    return os.environ.get("DKPS_URL") or url or DEFAULT_URL, os.environ.get("DKPS_API_KEY") or key, remembered
-
-
-def save_config(url, key, remember):
-    if not CAN_REMEMBER:
-        return
-    path = config_path()
-    if not remember:
-        if os.path.exists(path):
-            os.remove(path)
-        return
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump({"url": url, "key": base64.b64encode(dpapi(key.encode("utf-8"), protect=True)).decode("ascii")}, f)
-
-
 class App:
     def __init__(self, root):
         self.root = root
@@ -155,10 +99,8 @@ class App:
         root.geometry(f"{min(px(1150), root.winfo_screenwidth() - 80)}x{min(px(720), root.winfo_screenheight() - 120)}")
         root.minsize(px(800), px(520))
 
-        url, key, remembered = load_config()
-        self.v_url = tk.StringVar(value=url)
-        self.v_key = tk.StringVar(value=key)
-        self.v_remember = tk.BooleanVar(value=remembered)
+        self.v_url = tk.StringVar(value=os.environ.get("DKPS_URL") or DEFAULT_URL)
+        self.v_device = tk.StringVar()
         today = show_date(date.today())
         self.v_from = tk.StringVar(value=today)
         self.v_to = tk.StringVar(value=today)
@@ -170,6 +112,7 @@ class App:
         self.status = tk.StringVar(value="Chọn ngày phát sóng hoặc kênh rồi bấm Tìm.")
 
         self._build()
+        self.show_device()
         root.bind("<Return>", self._on_enter)
 
     # ---- giao diện ----
@@ -182,12 +125,9 @@ class App:
         conn.grid(row=0, column=0, sticky="ew", padx=px(8), pady=(px(8), 0))
         ttk.Label(conn, text="Địa chỉ").grid(row=0, column=0, sticky="w", **pad)
         ttk.Entry(conn, textvariable=self.v_url, width=46).grid(row=0, column=1, sticky="ew", **pad)
-        ttk.Label(conn, text="API key").grid(row=0, column=2, sticky="w", **pad)
-        ttk.Entry(conn, textvariable=self.v_key, width=46, show="•").grid(row=0, column=3, sticky="ew", **pad)
-        if CAN_REMEMBER:
-            ttk.Checkbutton(conn, text="Ghi nhớ trên máy này", variable=self.v_remember).grid(row=0, column=4, **pad)
+        ttk.Label(conn, textvariable=self.v_device).grid(row=0, column=2, sticky="w", padx=px(12))
+        ttk.Button(conn, text="Sao chép mã máy", command=self.copy_code).grid(row=0, column=3, **pad)
         conn.columnconfigure(1, weight=1)
-        conn.columnconfigure(3, weight=1)
 
         find = ttk.LabelFrame(self.root, text="Tìm phiếu", padding=px(6))
         find.grid(row=1, column=0, sticky="ew", padx=px(8), pady=px(6))
@@ -266,7 +206,7 @@ class App:
         else:
             self.v_from.set(show_date(date.today() + timedelta(days=days[0])))
             self.v_to.set(show_date(date.today() + timedelta(days=days[1])))
-        if self.v_key.get().strip():
+        if self.has_key:
             self.search()
 
     def _on_enter(self, event):
@@ -313,7 +253,44 @@ class App:
         messagebox.showerror("Lỗi", str(message), parent=self.root)
 
     def client(self):
-        return DkpsClient(self.v_url.get().strip(), self.v_key.get().strip())
+        return DkpsClient(self.v_url.get().strip())
+
+    def show_device(self):
+        try:
+            code = device_id()
+        except Exception as e:  # không đọc được kho khóa: vẫn mở cửa sổ, báo ở thanh trạng thái
+            code = None
+            self.status.set(f"Lỗi: {e}")
+        self.has_key = code is not None
+        self.v_device.set(f"Ký hiệu máy: {code}" if code else "Máy chưa có mã")
+
+    def copy_code(self):
+        try:
+            code = machine_code()
+        except Exception as e:
+            self.error(e)
+            return
+        self.root.clipboard_clear()
+        self.root.clipboard_append(code)
+        self.root.update()  # giữ nội dung trong clipboard kể cả khi đóng app
+        self.show_device()
+        self.status.set("Đã sao chép mã máy. Gửi mã cho quản trị để đăng ký trên web.")
+        self.show_code(code)
+
+    def show_code(self, code):
+        """Hiện mã để đối chiếu hoặc chép tay lại nếu clipboard bị ghi đè."""
+        win = tk.Toplevel(self.root)
+        win.title("Mã máy")
+        win.transient(self.root)
+        px = self.px
+        ttk.Label(win, text="Đã sao chép. Dán gửi cho quản trị (mã này không phải mật khẩu):").pack(anchor="w", padx=px(10), pady=px(6))
+        box = tk.Text(win, height=3, width=60, wrap="char", font="TkDefaultFont")
+        box.insert("1.0", code)
+        box.configure(state="disabled")
+        box.pack(fill="x", padx=px(10))
+        ttk.Label(win, text=f"{self.v_device.get()} (quản trị đối chiếu trên web)").pack(anchor="w", padx=px(10), pady=px(6))
+        ttk.Button(win, text="Đóng", command=win.destroy).pack(anchor="e", padx=px(10), pady=(0, px(10)))
+        self.code_window = win
 
     def search(self):
         if self.busy:
@@ -335,15 +312,10 @@ class App:
             status=STATUSES[self.v_status.get()], missing=self.v_missing.get(),
             channel=CHANNELS[self.v_channel.get()], date_from=date_from, date_to=date_to,
         )
-        url, key, remember = self.v_url.get().strip(), self.v_key.get().strip(), self.v_remember.get()
 
         def done(forms):
             self.fill(forms)
             self.status.set(f"Tìm thấy {len(forms)} phiếu." if forms else "Không có phiếu nào đúng tiêu chí.")
-            try:
-                save_config(url, key, remember)  # chỉ nhớ khóa đã dùng được
-            except OSError as e:
-                self.status.set(f"{self.status.get()} (Không lưu được cấu hình: {e})")
 
         self.run_bg(lambda: client.forms(**query), done, "Đang tìm…")
 

@@ -7,7 +7,6 @@ export interface Env extends DropboxEnv {
   SESSION_SECRET: string;
   DEFAULT_PASSWORD?: string; // mật khẩu mặc định cho user chưa đặt mật khẩu (bắt buộc đổi ngay lần đầu)
   PASSWORD_PEPPER?: string; // trộn vào mật khẩu trước khi băm; đổi/mất = mọi người phải đặt lại mật khẩu
-  PARTNER_API_KEY?: string; // khóa cho app ngoài đọc phiếu và ghi mã Etere; không đặt = tắt API đối tác
   SPIKE_KEY: string; // chỉ dùng cho M0; xóa sau khi chốt phương án upload
 }
 
@@ -28,4 +27,4 @@ export interface SessionUser {
   reviewSlots: Slot[]; // admin và mod: cả 3
 }
 
-export type AppEnv = { Bindings: Env; Variables: { user: SessionUser } };
+export type AppEnv = { Bindings: Env; Variables: { user: SessionUser; device: string } };

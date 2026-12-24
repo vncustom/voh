@@ -4,18 +4,22 @@
 
 App của bạn **đọc được** thông tin các phiếu đã gửi duyệt và **chỉ ghi được** 2 trường: `etereAssetId` (ô *AssetForm ID*) và `etereTitle` (ô *Title Etere*).
 
-## 1. Xác thực
+## 1. Đăng ký máy (làm một lần cho mỗi máy)
 
-Mọi lời gọi gửi kèm API key do quản trị hệ thống cấp:
+Không có API key hay mật khẩu. Chỉ **máy đã đăng ký** mới gọi được, tối đa **2 máy**.
 
-```
-Authorization: Bearer <API_KEY>
-```
+1. Trên máy của đơn vị, mở app (mục 5) và bấm **Sao chép mã máy**.
+2. Gửi mã (bắt đầu bằng `DKPS1-`) cho quản trị. Mã này không phải bí mật.
+3. Quản trị đăng ký mã trên web. Xong là dùng được, không phải cài gì thêm.
 
-- Chỉ gọi qua **HTTPS**. Không đưa khóa vào URL.
-- Không ghi khóa vào mã nguồn, git, log hay email chung. Lưu trong biến môi trường hoặc kho bí mật của máy chạy app.
-- Khóa chỉ dùng ở phía máy chủ / máy trạm của bạn, không nhúng vào trang web hay app phát cho người khác.
-- Nghi bị lộ: báo quản trị để đổi khóa (khóa cũ hết hiệu lực ngay).
+Cách hoạt động: lần đầu bấm sao chép, Windows tạo một cặp khóa và giữ khóa bí mật trong kho khóa, **đánh dấu không cho xuất ra**. Mã máy là khóa công khai. Mỗi lời gọi được ký bằng khóa bí mật, máy chủ kiểm tra chữ ký. Vì vậy chép app sang máy khác không dùng được.
+
+Cần biết:
+
+- Khóa gắn với **tài khoản Windows** đã bấm sao chép. Chạy tự động bằng Task Scheduler phải dùng đúng tài khoản đó.
+- Cài lại Windows, xóa tài khoản Windows hoặc đổi máy: lấy mã mới và đăng ký lại.
+- Ai ngồi vào đúng máy, đúng tài khoản Windows thì dùng được app, nên đặt mật khẩu Windows và khóa màn hình.
+- Đồng hồ máy phải đúng (lệch không quá 5 phút).
 
 ## 2. Quy trình gợi ý
 
@@ -102,10 +106,9 @@ Lỗi trả về dạng `{ "error": "mô tả" }`.
 | HTTP | Nguyên nhân | Nên làm |
 |---|---|---|
 | 400 | tham số hoặc dữ liệu sai | sửa theo mô tả, không thử lại |
-| 401 | sai hoặc thiếu API key | kiểm tra khóa |
+| 401 | máy chưa đăng ký / đã bị gỡ, giờ máy lệch, hoặc chữ ký sai | đọc mô tả; báo quản trị nếu cần đăng ký |
 | 403 (không phải JSON, mã 1010) | Cloudflare chặn User-Agent | đặt `User-Agent` riêng cho app |
 | 404 | không có phiếu, hoặc phiếu còn nháp / đã hủy | bỏ qua phiếu đó |
-| 503 | API đang tắt | báo quản trị |
 | 500, 502, 504 | lỗi tạm thời | thử lại sau, giãn dần thời gian |
 
 Đừng gọi dồn dập: hệ thống chạy gói có giới hạn số lời gọi mỗi ngày. Chu kỳ 1 phút là đủ.
@@ -120,7 +123,7 @@ Lỗi trả về dạng `{ "error": "mô tả" }`.
 python dkps_partner_gui.pyw
 ```
 
-1. Nhập **API key**, tích **Ghi nhớ trên máy này** nếu muốn khỏi nhập lại. Khóa được Windows mã hóa theo tài khoản đăng nhập (`%APPDATA%\dkps-partner\config.json`); chỉ tích trên máy của người được giao khóa. Bỏ tích rồi bấm **Tìm** để xóa khóa đã nhớ.
+1. Lần đầu: bấm **Sao chép mã máy** và gửi cho quản trị (mục 1). Góc trên hiện *Ký hiệu máy* để đối chiếu với web.
 2. Chọn **ngày phát sóng** (từ – đến, dạng ngày/tháng/năm; hoặc bấm *Hôm nay*, *Ngày mai*, *7 ngày tới*, *Mọi ngày*) và/hoặc **Kênh**, **Trạng thái**, rồi bấm **Tìm**.
 3. Bảng hiện các phiếu đúng tiêu chí với đầy đủ trường (kéo ngang để xem). Bấm một phiếu để xem chi tiết bên dưới, bôi đen và `Ctrl+C` để sao chép.
 4. Nhập **AssetForm ID**, **Title Etere** ở khung bên phải rồi bấm **Ghi mã Etere**.
@@ -132,14 +135,13 @@ File [`partner/dkps_partner.py`](../partner/dkps_partner.py), Python 3.8+, khôn
 Chạy `python dkps_partner.py` không kèm lệnh sẽ mở app giao diện ở mục 5. Dùng dòng lệnh trên Windows PowerShell:
 
 ```powershell
-$env:DKPS_URL = "https://dkps-audio.htv-voh.workers.dev"
-```
-```powershell
-$env:DKPS_API_KEY = Read-Host "API key"
+python dkps_partner.py code
 ```
 ```powershell
 python dkps_partner.py list --missing
 ```
+
+`code` in mã máy (dùng khi không mở app giao diện). Không cần đặt biến môi trường; chỉ đặt `DKPS_URL` nếu địa chỉ hệ thống đổi.
 
 Các lệnh khác:
 
@@ -158,15 +160,29 @@ python dkps_partner.py sync
 Dùng làm thư viện:
 
 ```python
-from dkps_partner import DkpsClient
+from dkps_partner import DEFAULT_URL, DkpsClient
 
-client = DkpsClient(url, api_key)
+client = DkpsClient(DEFAULT_URL)
 for form in client.forms(missing=True):
     client.set_etere(form["id"], asset_id="ET-000123", title="Ban tin 6h")
 ```
 
-## 7. Thử bằng curl
+## 7. Tự viết app bằng ngôn ngữ khác
 
-```powershell
-curl.exe -H "Authorization: Bearer $env:DKPS_API_KEY" "https://dkps-audio.htv-voh.workers.dev/api/partner/v1/forms?status=all&pageSize=5"
+Cách dễ nhất là gọi `dkps_partner.py`. Nếu tự viết: tạo khóa ECDSA P-256 không cho xuất, mã máy là `DKPS1-` + base64url (không `=`) của 64 byte X‖Y. Mỗi lời gọi gửi 3 header:
+
+| Header | Giá trị |
+|---|---|
+| `X-Device-Id` | 16 ký tự hex đầu của SHA-256(64 byte khóa công khai) |
+| `X-Timestamp` | giờ Unix (giây) |
+| `X-Signature` | base64url của chữ ký ECDSA-SHA256 dạng r‖s (64 byte) trên chuỗi dưới đây |
+
 ```
+DKPS1
+<METHOD>
+<đường dẫn kèm query, ví dụ /api/partner/v1/forms?status=all>
+<X-Timestamp>
+<SHA-256 của body, dạng hex; body rỗng thì băm chuỗi rỗng>
+```
+
+Năm dòng nối bằng ký tự xuống dòng `\n`, không có `\n` cuối.

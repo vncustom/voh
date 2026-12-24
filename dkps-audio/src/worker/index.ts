@@ -10,6 +10,7 @@ import { schedule } from "./routes/schedule";
 import { files, uploads } from "./routes/uploads";
 import { admin } from "./routes/admin";
 import { partner } from "./routes/partner";
+import { devices } from "./routes/devices";
 import { runMaintenance } from "./maintenance";
 
 export type { Env } from "./env";
@@ -38,7 +39,8 @@ app.route("/api/schedule", schedule);
 app.route("/api/uploads", uploads);
 app.route("/api/files", files);
 app.route("/api/admin", admin);
-app.route("/api/partner/v1", partner); // app ngoài, xác thực bằng API key
+app.route("/api/devices", devices);
+app.route("/api/partner/v1", partner); // app ngoài, xác thực bằng chữ ký của máy đã đăng ký
 
 app.onError((err, c) => {
   if (err instanceof DropboxError) {

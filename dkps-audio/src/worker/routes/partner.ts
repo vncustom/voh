@@ -1,23 +1,40 @@
 // API cho app bên ngoài (đối tác): đọc thông tin phiếu, ghi AssetForm ID / Title Etere.
-// Xác thực: "Authorization: Bearer <PARTNER_API_KEY>". Không dùng cookie nên không cần chống CSRF.
+// Xác thực: chữ ký của máy đã đăng ký trên web (lib/device.ts, routes/devices.ts). Không dùng cookie nên không cần chống CSRF.
 // Tài liệu cho đối tác: docs/doi-tac-api.md. Đổi cấu trúc trả về = phá app của đối tác, chỉ thêm trường.
 import { Hono, type Context } from "hono";
 import type { AppEnv } from "../env";
 import { auditStmt, nowIso } from "../middleware";
+import { verifyRequest } from "../lib/device";
 import { FORM_FROM, FORM_SELECT, isValidDate, parseFormId, type FormRow } from "../lib/forms";
 
 export const partner = new Hono<AppEnv>();
 const ACTOR = "partner";
 const STATUSES = ["cho_duyet", "da_duyet", "tra_lai"]; // phiếu nháp và đã hủy không lộ ra ngoài
 
-const sha256 = async (s: string) => new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
+const MAX_SKEW_SEC = 300;
 
 partner.use("*", async (c, next) => {
-  const want = c.env.PARTNER_API_KEY ?? "";
-  if (want.length < 32) return c.json({ error: "API đối tác chưa được bật" }, 503);
-  const given = /^Bearer\s+(\S+)$/i.exec(c.req.header("Authorization") ?? "")?.[1] ?? "";
-  // so sánh băm để độ dài bằng nhau và thời gian không phụ thuộc nội dung
-  if (!crypto.subtle.timingSafeEqual(await sha256(given), await sha256(want))) return c.json({ error: "Sai hoặc thiếu API key" }, 401);
+  const id = c.req.header("X-Device-Id") ?? "";
+  const timestamp = c.req.header("X-Timestamp") ?? "";
+  const signature = c.req.header("X-Signature") ?? "";
+  if (!id || !timestamp || !signature) return c.json({ error: "Thiếu chữ ký của máy" }, 401);
+  const dev = await c.env.DB.prepare("SELECT name, public_key, last_seen_at, last_ip FROM partner_devices WHERE id = ?")
+    .bind(id)
+    .first<{ name: string; public_key: string; last_seen_at: string; last_ip: string }>();
+  if (!dev) return c.json({ error: "Máy này chưa được đăng ký hoặc đã bị gỡ" }, 401);
+  if (!/^\d{1,12}$/.test(timestamp) || Math.abs(Date.now() / 1000 - Number(timestamp)) > MAX_SKEW_SEC) {
+    return c.json({ error: "Giờ trên máy lệch quá 5 phút, hãy chỉnh lại đồng hồ Windows" }, 401);
+  }
+  if (Number(c.req.header("content-length") ?? 0) > 10_000) return c.json({ error: "Dữ liệu gửi lên quá lớn" }, 413);
+  const url = new URL(c.req.url);
+  const req = { method: c.req.method, target: url.pathname + url.search, timestamp, body: await c.req.arrayBuffer() };
+  if (!(await verifyRequest(dev.public_key, req, signature))) return c.json({ error: "Chữ ký không hợp lệ" }, 401);
+
+  const ip = c.req.header("CF-Connecting-IP") ?? "";
+  if (ip !== dev.last_ip || Date.now() - Date.parse(dev.last_seen_at || "1970-01-01") > 600_000) {
+    await c.env.DB.prepare("UPDATE partner_devices SET last_seen_at = ?, last_ip = ? WHERE id = ?").bind(nowIso(), ip, id).run();
+  }
+  c.set("device", dev.name);
   await next();
 });
 
@@ -113,7 +130,7 @@ partner.patch("/forms/:id/etere", async (c) => {
       c.env.DB.prepare("UPDATE asset_forms SET etere_asset_id = ?, etere_title = ?, updated_by = ?, updated_at = ? WHERE seq = ?").bind(
         assetId, title, ACTOR, nowIso(), r.seq,
       ),
-      auditStmt(c.env.DB, ACTOR, "form_etere", "form", r.asset_form_id, { assetId, title }),
+      auditStmt(c.env.DB, ACTOR, "form_etere", "form", r.asset_form_id, { assetId, title, device: c.get("device") }),
     ]);
   }
   return c.json({ ok: true, changed, id: r.asset_form_id, etereAssetId: assetId, etereTitle: title });

@@ -15,6 +15,7 @@ import AllForms from "./pages/AllForms";
 import Storage from "./pages/Storage";
 import Catalog from "./pages/Catalog";
 import Audit from "./pages/Audit";
+import Devices from "./pages/Devices";
 const Schedule = lazy(() => import("./pages/Schedule"));
 import Spike from "./Spike";
 import { UPLOAD_ROLES, type Role } from "./api";
@@ -51,6 +52,7 @@ function Gate() {
         <Route path="review/:id" element={<Guard review roles={["mod"]}><ReviewDetail /></Guard>} />
         <Route path="schedule" element={<Suspense fallback={<Spin />}><Schedule /></Suspense>} />
         <Route path="forms" element={<Guard review roles={["mod"]}><AllForms /></Guard>} />
+        <Route path="devices" element={<Guard roles={["mod"]}><Devices /></Guard>} />
         <Route path="storage" element={<Guard roles={[]}><Storage /></Guard>} />
         <Route path="catalog" element={<Guard roles={[]}><Catalog /></Guard>} />
         <Route path="audit" element={<Guard roles={[]}><Audit /></Guard>} />

@@ -1,20 +1,27 @@
 #!/usr/bin/env python3
-"""Script mẫu cho đối tác: đọc phiếu đăng ký phát sóng và ghi AssetForm ID / Title Etere.
+"""Script cho đối tác: đọc phiếu đăng ký phát sóng và ghi AssetForm ID / Title Etere.
 
-Chỉ cần Python 3.8+, không phải cài thêm thư viện. Xem hướng dẫn: docs/doi-tac-api.md
+Chỉ cần Windows + Python 3.8+, không phải cài thêm thư viện. Xem hướng dẫn: docs/doi-tac-api.md
 
-Đặt 2 biến môi trường trước khi chạy:
-    DKPS_URL      vd https://dkps-audio.htv-voh.workers.dev
-    DKPS_API_KEY  khóa do quản trị hệ thống cấp (không ghi vào mã nguồn)
+Không dùng API key hay mật khẩu. Máy tự giữ một khóa trong kho khóa của Windows (không cho xuất ra);
+quản trị đăng ký "mã máy" trên web, sau đó mọi lời gọi được ký bằng khóa đó.
 
 Dùng từ dòng lệnh:
+    python dkps_partner.py                # mở app giao diện
+    python dkps_partner.py code           # in mã máy để gửi cho quản trị
     python dkps_partner.py list --missing
     python dkps_partner.py get A12
     python dkps_partner.py set A12 --asset-id ET-000123 --title "Ban tin 6h"
     python dkps_partner.py sync           # chạy thử, chưa ghi
     python dkps_partner.py sync --write   # ghi thật (sau khi đã viết lookup_etere)
+
+Địa chỉ hệ thống lấy từ biến môi trường DKPS_URL (không đặt thì dùng DEFAULT_URL).
 """
 import argparse
+import base64
+import contextlib
+import ctypes
+import hashlib
 import json
 import os
 import sys
@@ -23,6 +30,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+DEFAULT_URL = "https://dkps-audio.htv-voh.workers.dev"
+KEY_NAME = "dkps-partner-device"  # tên khóa trong kho khóa Windows của tài khoản đang đăng nhập
+
 
 class DkpsError(Exception):
     def __init__(self, status, message):
@@ -30,25 +40,122 @@ class DkpsError(Exception):
         self.status = status
 
 
+# ---- Khóa của máy (Windows CNG). Khóa bí mật do Windows giữ, chương trình chỉ nhờ ký --------------
+_NTE_BAD_KEYSET = 0x80090016  # chưa có khóa
+
+
+def _ncrypt():
+    if sys.platform != "win32":
+        raise DkpsError(0, "Khóa máy chỉ dùng được trên Windows")
+    lib = ctypes.WinDLL("ncrypt")
+    handle, ref, text, dword = ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p), ctypes.c_wchar_p, ctypes.c_uint32
+    size = ctypes.POINTER(ctypes.c_uint32)
+    for name, args in {
+        "NCryptOpenStorageProvider": [ref, text, dword],
+        "NCryptOpenKey": [handle, ref, text, dword, dword],
+        "NCryptCreatePersistedKey": [handle, ref, text, text, dword, dword],
+        "NCryptSetProperty": [handle, text, ctypes.c_void_p, dword, dword],
+        "NCryptFinalizeKey": [handle, dword],
+        "NCryptExportKey": [handle, handle, text, ctypes.c_void_p, ctypes.c_void_p, dword, size, dword],
+        "NCryptSignHash": [handle, ctypes.c_void_p, ctypes.c_char_p, dword, ctypes.c_void_p, dword, size, dword],
+        "NCryptFreeObject": [handle],
+    }.items():
+        fn = getattr(lib, name)
+        fn.argtypes, fn.restype = args, ctypes.c_uint32
+    return lib
+
+
+def _check(status, doing):
+    if status:
+        raise DkpsError(0, f"Windows không {doing} được (mã lỗi 0x{status:08X})")
+
+
+@contextlib.contextmanager
+def _device_key(create=False):
+    """Mở khóa của máy; create=True thì tạo nếu chưa có. Trả về (lib, khóa) hoặc (lib, None)."""
+    lib = _ncrypt()
+    provider, key = ctypes.c_void_p(), ctypes.c_void_p()
+    _check(lib.NCryptOpenStorageProvider(ctypes.byref(provider), "Microsoft Software Key Storage Provider", 0), "mở kho khóa")
+    try:
+        status = lib.NCryptOpenKey(provider, ctypes.byref(key), KEY_NAME, 0, 0)
+        if status == _NTE_BAD_KEYSET:
+            if create:
+                _check(lib.NCryptCreatePersistedKey(provider, ctypes.byref(key), "ECDSA_P256", KEY_NAME, 0, 0), "tạo khóa")
+                no_export = ctypes.c_uint32(0)  # không cho xuất khóa bí mật
+                _check(lib.NCryptSetProperty(key, "Export Policy", ctypes.byref(no_export), 4, 0), "khóa quyền xuất")
+                _check(lib.NCryptFinalizeKey(key, 0), "lưu khóa")
+        else:
+            _check(status, "mở khóa")
+        yield lib, key if key.value else None
+    finally:
+        if key.value:
+            lib.NCryptFreeObject(key)
+        lib.NCryptFreeObject(provider)
+
+
+def _public_key(create=False):
+    """64 byte khóa công khai (X||Y), hoặc None nếu máy chưa tạo khóa."""
+    with _device_key(create) as (lib, key):
+        if key is None:
+            return None
+        blob, length = ctypes.create_string_buffer(72), ctypes.c_uint32()
+        _check(lib.NCryptExportKey(key, None, "ECCPUBLICBLOB", None, blob, 72, ctypes.byref(length), 0), "đọc khóa công khai")
+        return blob.raw[8:72]
+
+
+def _sign(digest):
+    with _device_key() as (lib, key):
+        if key is None:
+            raise DkpsError(0, "Máy này chưa có mã. Mở app, bấm 'Sao chép mã máy' và gửi cho quản trị để đăng ký.")
+        signature, length = ctypes.create_string_buffer(64), ctypes.c_uint32()
+        _check(lib.NCryptSignHash(key, None, digest, len(digest), signature, 64, ctypes.byref(length), 0), "ký")
+        return signature.raw[: length.value]
+
+
+def _b64url(data):
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def device_id(create=False):
+    """Ký hiệu ngắn của máy (trùng với cột 'Ký hiệu' trên web), hoặc None nếu chưa tạo khóa."""
+    public = _public_key(create)
+    return None if public is None else hashlib.sha256(public).hexdigest()[:16]
+
+
+def machine_code():
+    """Mã để quản trị đăng ký máy này. Gửi công khai được: không dùng nó để giả làm máy này được."""
+    return "DKPS1-" + _b64url(_public_key(create=True))
+
+
 class DkpsClient:
-    def __init__(self, base_url, api_key, timeout=30, retries=3):
+    def __init__(self, base_url, timeout=30, retries=3):
         url = urllib.parse.urlparse(base_url)
-        # khóa đi trong header: bắt buộc HTTPS (http chỉ cho máy nội bộ khi thử)
+        # dữ liệu phiếu đi trên mạng: bắt buộc HTTPS (http chỉ cho máy nội bộ khi thử)
         if url.scheme != "https" and url.hostname not in ("localhost", "127.0.0.1"):
             raise DkpsError(0, "DKPS_URL phải bắt đầu bằng https://")
-        if not api_key:
-            raise DkpsError(0, "Chưa đặt DKPS_API_KEY")
         self.base = base_url.rstrip("/") + "/api/partner/v1"
-        self.api_key = api_key
         self.timeout = timeout
         self.retries = retries
+
+    def _signature_headers(self, method, url, data):
+        device = device_id()
+        if device is None:
+            raise DkpsError(0, "Máy này chưa có mã. Mở app, bấm 'Sao chép mã máy' và gửi cho quản trị để đăng ký.")
+        parts = urllib.parse.urlsplit(url)
+        target = parts.path + (f"?{parts.query}" if parts.query else "")
+        timestamp = str(int(time.time()))
+        message = "\n".join(["DKPS1", method, target, timestamp, hashlib.sha256(data or b"").hexdigest()])
+        return {
+            "X-Device-Id": device,
+            "X-Timestamp": timestamp,
+            "X-Signature": _b64url(_sign(hashlib.sha256(message.encode("utf-8")).digest())),
+        }
 
     def _request(self, method, path, query=None, body=None):
         url = self.base + path
         if query:
             url += "?" + urllib.parse.urlencode({k: v for k, v in query.items() if v not in (None, "")})
         headers = {
-            "Authorization": f"Bearer {self.api_key}",
             "Accept": "application/json",
             "User-Agent": "dkps-partner/1.0",  # User-Agent mặc định của Python có thể bị Cloudflare chặn
         }
@@ -59,7 +166,8 @@ class DkpsClient:
 
         for attempt in range(1, self.retries + 1):
             try:
-                req = urllib.request.Request(url, data=data, headers=headers, method=method)
+                signed = {**headers, **self._signature_headers(method, url, data)}  # ký lại mỗi lần vì có giờ
+                req = urllib.request.Request(url, data=data, headers=signed, method=method)
                 with urllib.request.urlopen(req, timeout=self.timeout) as res:
                     return json.loads(res.read().decode("utf-8"))
             except urllib.error.HTTPError as e:
@@ -68,7 +176,7 @@ class DkpsClient:
                     message = json.loads(text).get("error", text)
                 except (ValueError, AttributeError):
                     message = text[:200]
-                # 5xx / 429 là lỗi tạm thời; 503 "chưa được bật" và các lỗi 4xx thì thử lại vô ích
+                # 5xx / 429 là lỗi tạm thời; các lỗi 4xx thì thử lại vô ích
                 if e.code not in (429, 500, 502, 504) or attempt == self.retries:
                     raise DkpsError(e.code, message) from None
             except (urllib.error.URLError, TimeoutError) as e:
@@ -143,6 +251,7 @@ def main():
 
     ap = argparse.ArgumentParser(description="Đọc phiếu phát sóng và ghi mã Etere")
     sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("code", help="in mã máy để gửi cho quản trị đăng ký")
     p = sub.add_parser("list", help="liệt kê phiếu")
     p.add_argument("--status", default="da_duyet", choices=["da_duyet", "cho_duyet", "tra_lai", "all"])
     p.add_argument("--missing", action="store_true", help="chỉ phiếu chưa đủ mã Etere")
@@ -161,7 +270,11 @@ def main():
     args = ap.parse_args()
 
     try:
-        client = DkpsClient(os.environ.get("DKPS_URL", ""), os.environ.get("DKPS_API_KEY", ""))
+        if args.cmd == "code":
+            print(machine_code())
+            print(f"Ký hiệu máy: {device_id()}", file=sys.stderr)
+            return
+        client = DkpsClient(os.environ.get("DKPS_URL") or DEFAULT_URL)
         if args.cmd == "list":
             forms = client.forms(args.status, args.missing, args.channel, args.date_from, args.date_to)
             if args.json:

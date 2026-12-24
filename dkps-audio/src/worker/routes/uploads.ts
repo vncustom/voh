@@ -1,5 +1,5 @@
 import { Hono, type Context } from "hono";
-import type { AppEnv } from "../env";
+import { UPLOAD_ROLES, type AppEnv } from "../env";
 import { DropboxError, dropbox, getUploadToken } from "../storage/dropbox";
 import { auditStmt, authRequired, csrf, nowIso, requireRole } from "../middleware";
 import { FORM_SELECT, canEdit, canView, computeAir, dayFolder, isReviewer, findConflicts, parseFormId, safeFileName, suffixedName, type FormRow } from "../lib/forms";
@@ -7,7 +7,7 @@ import { FORM_SELECT, canEdit, canView, computeAir, dayFolder, isReviewer, findC
 // ---- Upload theo khúc (resumable): trình duyệt gửi THẲNG lên Dropbox upload session -----------------
 // Worker chỉ mở phiên, cấp token ghi tạm và chốt file; dữ liệu file không đi qua Worker.
 export const uploads = new Hono<AppEnv>();
-uploads.use("*", csrf, authRequired(), requireRole("bien_tap_audio"));
+uploads.use("*", csrf, authRequired(), requireRole(...UPLOAD_ROLES));
 
 export const CHUNK_SIZE = 8 * 1024 * 1024; // bội của 4 MiB (bắt buộc với phiên concurrent)
 const LIMITS = { script: 5 * 1024 * 1024, tape: 500 * 1024 * 1024 } as const;
@@ -60,7 +60,6 @@ uploads.post("/start", async (c) => {
   )
     .bind(id, seq, kind, dbxSession, size, name.slice(0, 255), me.username, nowIso())
     .run();
-  await auditStmt(c.env.DB, me.username, "upload_token", "form", f.asset_form_id, { kind, size }).run();
   return c.json({ uploadId: id, sessionId: dbxSession, accessToken, chunkSize: CHUNK_SIZE });
 });
 
@@ -72,7 +71,6 @@ uploads.get("/:uploadId/token", async (c) => {
   const f = await c.env.DB.prepare(`${FORM_SELECT} WHERE f.seq = ?`).bind(s.asset_seq).first<FormRow>();
   if (!f || !canEdit(me, f)) return c.json({ error: "Phiếu đã gửi duyệt hoặc bạn không có quyền upload" }, 403);
   const accessToken = await getUploadToken(c.env);
-  await auditStmt(c.env.DB, me.username, "upload_token", "form", f.asset_form_id, { kind: s.kind, refresh: true }).run();
   return c.json({ accessToken });
 });
 

@@ -9,6 +9,7 @@ import { review } from "./routes/review";
 import { schedule } from "./routes/schedule";
 import { files, uploads } from "./routes/uploads";
 import { admin } from "./routes/admin";
+import { partner } from "./routes/partner";
 import { runMaintenance } from "./maintenance";
 
 export type { Env } from "./env";
@@ -37,6 +38,7 @@ app.route("/api/schedule", schedule);
 app.route("/api/uploads", uploads);
 app.route("/api/files", files);
 app.route("/api/admin", admin);
+app.route("/api/partner/v1", partner); // app ngoài, xác thực bằng API key
 
 app.onError((err, c) => {
   if (err instanceof DropboxError) {

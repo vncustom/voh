@@ -50,10 +50,13 @@ interface Owned {
 /** Người này có ít nhất một loại suất duyệt. */
 export const isReviewer = (u: SessionUser) => u.reviewSlots.length > 0;
 
+/** Admin và MOD duyệt được phiếu của mọi đơn vị. */
+export const reviewsAnyUnit = (u: SessionUser) => u.roles.includes("admin") || u.roles.includes("mod");
+
 /** Các suất người này được duyệt trên một phiếu cụ thể. Không ai được duyệt phiếu do chính mình tạo. */
 export function slotsFor(u: SessionUser, f: Owned): Slot[] {
   if (f.created_by === u.username) return [];
-  return u.reviewSlots.filter((s) => s !== "noi_dung" || u.roles.includes("admin") || u.dsBan === f.creator_ban);
+  return u.reviewSlots.filter((s) => s !== "noi_dung" || reviewsAnyUnit(u) || u.dsBan === f.creator_ban);
 }
 
 /** Xem phiếu/tải file: admin, MOD, người tạo, người duyệt được phiếu đó; người khác chỉ khi phiếu đã duyệt. */

@@ -22,6 +22,9 @@ for (const [path, want] of [["/api/auth/me", 401], ["/api/users", 401], ["/api/f
   check(`${path} chưa đăng nhập → ${want}`, r.status === want, `nhận ${r.status}`);
 }
 
+const partner = await get("/api/partner/v1/forms");
+check("API đối tác không có khóa bị từ chối (401) hoặc đang tắt (503)", [401, 503].includes(partner.status), `nhận ${partner.status}`);
+
 const spike = await get("/api/spike/dropbox/status");
 check("Route thử nghiệm M0 đã khóa (403) hoặc đã gỡ (401/404)", [401, 403, 404].includes(spike.status), `nhận ${spike.status}`);
 

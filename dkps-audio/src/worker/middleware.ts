@@ -36,7 +36,7 @@ export function toSessionUser(env: AppEnv["Bindings"], r: UserRow): SessionUser 
     roles: [...roles],
     mustChangePw: r.must_change_pw === 1,
     dsBan: r.ds_ban,
-    reviewSlots: roles.has("admin") ? [...REVIEW_SLOTS] : reviewSlotsFor(r.ds_ban, r.ds_vai_tro, roles.has("ban_phu_trach")),
+    reviewSlots: roles.has("admin") || roles.has("mod") ? [...REVIEW_SLOTS] : reviewSlotsFor(r.ds_ban, r.ds_vai_tro, roles.has("ban_phu_trach")),
   };
 }
 

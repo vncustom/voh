@@ -49,8 +49,9 @@ export const ROLE_LABEL: Record<Role, string> = {
   admin: "Quản trị",
   bien_tap_audio: "Biên tập audio",
   ban_phu_trach: "Ban phụ trách",
-  mod: "MOD (nhập mã Etere)",
+  mod: "MOD",
 };
+export const UPLOAD_ROLES: Role[] = ["bien_tap_audio", "mod"];
 export const ALL_ROLES = Object.keys(ROLE_LABEL) as Role[];
 
 export type Slot = "noi_dung" | "kiem_tra_ps" | "duyet_ps";

@@ -7,3 +7,6 @@ SPIKE_KEY=change-me
 DROPBOX_APP_KEY=
 DROPBOX_APP_SECRET=
 DROPBOX_REFRESH_TOKEN=
+
+# Khóa thử cho API đối tác (bỏ trống = tắt). Production: npx wrangler secret put PARTNER_API_KEY
+PARTNER_API_KEY=

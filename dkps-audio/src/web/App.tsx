@@ -17,7 +17,7 @@ import Catalog from "./pages/Catalog";
 import Audit from "./pages/Audit";
 const Schedule = lazy(() => import("./pages/Schedule"));
 import Spike from "./Spike";
-import type { Role } from "./api";
+import { UPLOAD_ROLES, type Role } from "./api";
 import { useSearchParams } from "react-router-dom";
 
 const qc = new QueryClient({ defaultOptions: { queries: { refetchOnWindowFocus: false } } });
@@ -42,10 +42,10 @@ function Gate() {
   return (
     <Routes>
       <Route element={<Shell />}>
-        <Route index element={<Navigate to={user.roles.includes("bien_tap_audio") ? "/upload/new" : "/schedule"} replace />} />
-        <Route path="upload/new" element={<Guard roles={["bien_tap_audio"]}><UploadNewRoute /></Guard>} />
-        <Route path="upload/mine" element={<Guard roles={["bien_tap_audio"]}><MyForms /></Guard>} />
-        <Route path="upload/:id" element={<Guard roles={["bien_tap_audio"]}><UploadForm /></Guard>} />
+        <Route index element={<Navigate to={user.roles.some((r) => UPLOAD_ROLES.includes(r)) ? "/upload/new" : "/schedule"} replace />} />
+        <Route path="upload/new" element={<Guard roles={UPLOAD_ROLES}><UploadNewRoute /></Guard>} />
+        <Route path="upload/mine" element={<Guard roles={UPLOAD_ROLES}><MyForms /></Guard>} />
+        <Route path="upload/:id" element={<Guard roles={UPLOAD_ROLES}><UploadForm /></Guard>} />
         <Route path="upload" element={<Navigate to="/upload/new" replace />} />
         <Route path="review" element={<Guard review><Review /></Guard>} />
         <Route path="review/:id" element={<Guard review roles={["mod"]}><ReviewDetail /></Guard>} />

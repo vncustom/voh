@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import type { AppEnv, SessionUser } from "../env";
 import { auditStmt, authRequired, csrf, nowIso } from "../middleware";
-import { FORM_COLS, FORM_FROM, FORM_SELECT, formDto, isReviewer, parseFormId, slotsFor, type FormRow } from "../lib/forms";
+import { FORM_COLS, FORM_FROM, FORM_SELECT, formDto, isReviewer, parseFormId, reviewsAnyUnit, slotsFor, type FormRow } from "../lib/forms";
 
 export const review = new Hono<AppEnv>();
 review.use("*", csrf, authRequired(), async (c, next) => {
@@ -13,7 +13,7 @@ review.use("*", csrf, authRequired(), async (c, next) => {
 function pendingForMe(me: SessionUser): { sql: string; binds: string[] } {
   const binds: string[] = [me.username];
   const parts = me.reviewSlots.map((s) => {
-    if (s === "noi_dung" && !me.roles.includes("admin")) {
+    if (s === "noi_dung" && !reviewsAnyUnit(me)) {
       binds.push(me.dsBan);
       return "(r.slot = 'noi_dung' AND u.ds_ban = ?)";
     }

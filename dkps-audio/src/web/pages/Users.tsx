@@ -27,7 +27,7 @@ interface U {
 }
 
 const BATCH = 80;
-const LEADER_HINT = "Ban phụ trách: duyệt nội dung phiếu của người cùng Ban (Ban CT thì duyệt cả phát sóng). Người có chức vụ trưởng/phó trong CSV đã tự có quyền này.";
+const LEADER_HINT = "MOD: nhập mã Etere, upload và duyệt cả 3 suất của mọi Ban. Ban phụ trách: duyệt nội dung phiếu của người cùng Ban (Ban CT thì duyệt cả phát sóng). Người có chức vụ trưởng/phó trong CSV đã tự có quyền này.";
 const roleOptions = ALL_ROLES.map((r) => ({ value: r, label: ROLE_LABEL[r] }));
 const norm = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase();
 const fmtTime = (iso: string) => (iso ? new Date(iso).toLocaleString("vi-VN") : "—");

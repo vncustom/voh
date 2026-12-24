@@ -1,5 +1,5 @@
 import { Hono, type Context } from "hono";
-import type { AppEnv } from "../env";
+import { UPLOAD_ROLES, type AppEnv } from "../env";
 import { auditStmt, authRequired, csrf, nowIso, requireRole } from "../middleware";
 import {
   FORM_FROM, FORM_SELECT, canEdit, canEditEtere, canView, isReviewer, computeAir, countWords, findConflicts, formDto, isValidDate, isValidTime,
@@ -36,7 +36,7 @@ forms.get("/meta", async (c) => {
   return c.json({ channels: ch.results, programs: pr.results });
 });
 
-forms.post("/programs", requireRole("bien_tap_audio"), async (c) => {
+forms.post("/programs", requireRole(...UPLOAD_ROLES), async (c) => {
   const me = c.get("user");
   const name = str((await readJson(c)).name, 120).replace(/\s+/g, " ");
   if (name.length < 2) return c.json({ error: "Tên chương trình tối thiểu 2 ký tự" }, 400);
@@ -51,7 +51,7 @@ forms.post("/programs", requireRole("bien_tap_audio"), async (c) => {
 });
 
 // ---- Tạo phiếu: cấp AssetForm ID --------------------------------------------------------
-forms.post("/", requireRole("bien_tap_audio"), async (c) => {
+forms.post("/", requireRole(...UPLOAD_ROLES), async (c) => {
   const me = c.get("user");
   const force = (await readJson(c)).force === true;
 
@@ -201,7 +201,7 @@ forms.get("/:id", async (c) => {
 });
 
 // ---- Sửa nội dung phiếu ---------------------------------------------------------------------
-forms.patch("/:id", requireRole("bien_tap_audio"), async (c) => {
+forms.patch("/:id", requireRole(...UPLOAD_ROLES), async (c) => {
   const me = c.get("user");
   const f = await loadForm(c, c.req.param("id"));
   if (!f) return c.json({ error: "Không tìm thấy phiếu" }, 404);
@@ -323,7 +323,7 @@ forms.patch("/:id/etere", requireRole("mod"), async (c) => {
 });
 
 // ---- Gửi duyệt ---------------------------------------------------------------------------------
-forms.post("/:id/submit", requireRole("bien_tap_audio"), async (c) => {
+forms.post("/:id/submit", requireRole(...UPLOAD_ROLES), async (c) => {
   const me = c.get("user");
   const f = await loadForm(c, c.req.param("id"));
   if (!f) return c.json({ error: "Không tìm thấy phiếu" }, 404);
@@ -376,7 +376,7 @@ forms.post("/:id/submit", requireRole("bien_tap_audio"), async (c) => {
 });
 
 // ---- Hủy phiếu (không xóa, ID không tái sử dụng) -------------------------------------------------
-forms.post("/:id/cancel", requireRole("bien_tap_audio"), async (c) => {
+forms.post("/:id/cancel", requireRole(...UPLOAD_ROLES), async (c) => {
   const me = c.get("user");
   const f = await loadForm(c, c.req.param("id"));
   if (!f) return c.json({ error: "Không tìm thấy phiếu" }, 404);

@@ -6,3 +6,4 @@ dist/
 *.csv
 *.log
 backup/
+__pycache__/

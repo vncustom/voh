@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Badge, Button, Dropdown, Layout, Menu, Space, Typography } from "antd";
 import { AppstoreOutlined, HistoryOutlined, ProfileOutlined, CalendarOutlined, CloudUploadOutlined, DatabaseOutlined, FileTextOutlined, SafetyCertificateOutlined, TeamOutlined, UserOutlined } from "@ant-design/icons";
 import { useAuth } from "./auth";
-import { ROLE_LABEL, SLOT_LABEL, api } from "./api";
+import { ROLE_LABEL, SLOT_LABEL, UPLOAD_ROLES, api } from "./api";
 
 const { Header, Sider, Content } = Layout;
 
@@ -21,8 +21,8 @@ export default function Shell() {
   });
 
   const items = [
-    has("bien_tap_audio") && { key: "/upload/new", icon: <CloudUploadOutlined />, label: <Link to="/upload/new">Upload</Link> },
-    has("bien_tap_audio") && { key: "/upload/mine", icon: <FileTextOutlined />, label: <Link to="/upload/mine">Phiếu của tôi</Link> },
+    has(...UPLOAD_ROLES) && { key: "/upload/new", icon: <CloudUploadOutlined />, label: <Link to="/upload/new">Upload</Link> },
+    has(...UPLOAD_ROLES) && { key: "/upload/mine", icon: <FileTextOutlined />, label: <Link to="/upload/mine">Phiếu của tôi</Link> },
     canReview && {
       key: "/review",
       icon: <SafetyCertificateOutlined />,
@@ -60,7 +60,7 @@ export default function Shell() {
               <Space size={6}>
                 <span>{user?.fullName || user?.username}</span>
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  {[...(user?.roles.map((r) => ROLE_LABEL[r]) ?? []), ...(user && !has() ? user.reviewSlots.map((s) => SLOT_LABEL[s]) : [])].join(", ")}
+                  {[...(user?.roles.map((r) => ROLE_LABEL[r]) ?? []), ...(user && !has("mod") ? user.reviewSlots.map((s) => SLOT_LABEL[s]) : [])].join(", ")}
                 </Typography.Text>
               </Space>
             </Button>

@@ -19,6 +19,7 @@ Tài liệu này dành cho người quản trị (`lyhan`). Cài đặt ban đ�
 | `DEFAULT_PASSWORD` | mật khẩu mặc định cho user mới/được reset (bị buộc đổi ngay lần đầu) |
 | `PASSWORD_PEPPER` | trộn vào mật khẩu trước khi băm. **Đặt một lần rồi không đổi**: đổi hoặc xóa là mọi mật khẩu riêng hết dùng được, phải reset |
 | `DROPBOX_APP_KEY`, `DROPBOX_APP_SECRET`, `DROPBOX_REFRESH_TOKEN` | kết nối Dropbox |
+| `PARTNER_API_KEY` | khóa cho app của đối tác đọc phiếu và ghi mã Etere, xem [doi-tac-api.md](doi-tac-api.md). Không đặt = API tắt |
 | `SPIKE_KEY` | chỉ cho trang thử nghiệm M0 `/spike`. **Nên xóa** sau khi upload đã chạy ổn (mục 6) |
 
 Không bao giờ gửi các giá trị này qua chat/email, không đưa vào git.
@@ -66,7 +67,7 @@ Quay lại bản trước nếu bản mới lỗi: Cloudflare Dashboard → Work
 3. Đăng nhập admin → **Người dùng** → **Import CSV** → chọn file → **Import … dòng**. Chạy lại nhiều lần được: user đã có chỉ được cập nhật hồ sơ, không đổi mật khẩu, vai trò, trạng thái.
 4. **Gán vai trò:** tick chọn user → *Gán vai trò hàng loạt*:
    - `Biên tập audio`: người tạo phiếu / upload.
-   - `MOD`: người nhập AssetForm ID và Title Etere.
+   - `MOD`: nhập AssetForm ID và Title Etere, tạo phiếu / upload, và duyệt cả 3 suất của mọi Ban.
    - `Ban phụ trách`: chỉ cần gán cho người duyệt mà file CSV chưa ghi chức vụ lãnh đạo. Người có chức vụ trưởng/phó đã tự có quyền (cột *Vai trò* ghi "theo chức vụ"); muốn bỏ thì sửa `ds_vai_tro`.
    - Admin của app (`lyhan`) không thuộc đơn vị nào: import bỏ qua đơn vị/chức vụ của tài khoản này.
 5. User đăng nhập bằng mật khẩu mặc định (secret `DEFAULT_PASSWORD`) và bị buộc đổi ngay.
@@ -84,7 +85,28 @@ Ba suất duyệt song song; cả ba Đạt thì phiếu được duyệt, một
 | Duyệt phát sóng | Ban phụ trách của `Ban CT` | Ngô Thị Hồng |
 
 "Ban phụ trách" = `ds_vai_tro` là `truong_ban`, `pho_ban`, `truong_phong`, `pho_phong`, `GĐ Trung tâm` hoặc `Phó Giám đốc TT`, hoặc được gán vai trò **Ban phụ trách**.
-Admin duyệt được cả 3 suất (trừ phiếu của mình).
+Admin và MOD duyệt được cả 3 suất của mọi Ban (trừ phiếu của mình). Một người này có thể duyệt đủ cả 3 suất của một phiếu.
+
+## 3b. API cho app của đối tác
+
+Tài liệu giao cho đối tác: [doi-tac-api.md](doi-tac-api.md), script mẫu: [../partner/dkps_partner.py](../partner/dkps_partner.py).
+
+**Cấp khóa** (chạy trên máy bạn, trong `dkps-audio`):
+
+```powershell
+node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
+```
+```powershell
+npx wrangler secret put PARTNER_API_KEY
+```
+
+Lệnh đầu in ra khóa; dán vào lệnh sau, rồi chuyển cho đối tác qua kênh riêng (không gửi email chung, không đưa vào git, không dán vào chat).
+
+- **Đổi khóa** (định kỳ hoặc nghi bị lộ): làm lại 2 lệnh trên; khóa cũ hết hiệu lực ngay.
+- **Tắt API:** `npx wrangler secret delete PARTNER_API_KEY`.
+- **Theo dõi:** trang **Nhật ký**, người dùng `partner`, hành động `form_etere` (chỉ ghi khi giá trị thay đổi; việc đọc không ghi).
+
+Người có khóa đọc được thông tin mọi phiếu đã gửi duyệt và ghi được 2 trường Etere; không tải được file, không duyệt, không sửa nội dung phiếu.
 
 ## 4. Sao lưu và khôi phục
 
@@ -127,7 +149,7 @@ File mp3/kịch bản không cần sao lưu riêng vì đã nằm trên Dropbox.
 - Mật khẩu băm PBKDF2-SHA256 10.000 vòng (vừa gói Free) cộng thêm pepper nằm ngoài database; hash cũ tự nâng lên khi user đăng nhập đúng. Phiên đăng nhập là cookie HttpOnly, hết hạn 7 ngày và bị hủy khi đổi/reset mật khẩu hoặc khóa user.
 - **Upload gửi thẳng từ trình duyệt lên Dropbox** (Worker chỉ mở phiên và chốt file). Trình duyệt nhận một token tạm (khoảng 4 giờ) chỉ có quyền
   `files.content.write` (Dropbox tự kèm `files.metadata.read`, tức xem được tên và dung lượng file): không đọc được nội dung file, nhưng người đã đăng nhập với quyền upload, nếu cố ý lấy token bằng công cụ của trình duyệt, có thể xóa hoặc
-  ghi đè file trong `Apps/<tên app>` (kể cả `_backup`). Mỗi lần cấp token đều ghi **Nhật ký** (`upload_token`). Khi nghi ngờ: khôi phục bằng lịch sử
+  ghi đè file trong `Apps/<tên app>` (kể cả `_backup`). Việc cấp token không ghi vào Nhật ký (chỉ ghi khi upload xong, `file_upload`). Khi nghi ngờ: khôi phục bằng lịch sử
   phiên bản / file đã xóa của Dropbox và khóa tài khoản đó.
 - **Gỡ trang thử nghiệm M0** (khi upload thật đã ổn): `npx wrangler secret delete SPIKE_KEY`. Khi không còn secret, mọi đường dẫn `/api/spike/*` trả 403.
   (Có thể xóa hẳn mã spike ở lần dọn code sau.)

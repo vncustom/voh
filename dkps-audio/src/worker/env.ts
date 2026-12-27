@@ -10,11 +10,11 @@ export interface Env extends DropboxEnv {
   SPIKE_KEY: string; // chỉ dùng cho M0; xóa sau khi chốt phương án upload
 }
 
-export const ROLES = ["admin", "bien_tap_audio", "ban_phu_trach", "mod"] as const; // mod: nhập AssetForm ID / Title Etere, upload, duyệt cả 3 suất
+export const ROLES = ["admin", "bien_tap_audio", "ban_phu_trach", "mod"] as const; // ban_phu_trach: "Duyệt nội dung"; mod: nhập mã Etere, upload, duyệt mọi bước
 export type Role = (typeof ROLES)[number];
 export const UPLOAD_ROLES: Role[] = ["bien_tap_audio", "mod"]; // tạo phiếu, upload, gửi duyệt
 
-// Ba suất duyệt song song. Quyền duyệt suy ra từ đơn vị + chức vụ (hoặc vai trò ban_phu_trach), xem lib/org.ts.
+// Ba bước duyệt tuần tự: nội dung (cùng đơn vị) -> kiểm tra phát sóng -> duyệt phát sóng (gán theo người + kênh), xem lib/org.ts.
 export const REVIEW_SLOTS = ["noi_dung", "kiem_tra_ps", "duyet_ps"] as const;
 export type Slot = (typeof REVIEW_SLOTS)[number];
 
@@ -24,7 +24,9 @@ export interface SessionUser {
   roles: Role[];
   mustChangePw: boolean;
   dsBan: string;
-  reviewSlots: Slot[]; // admin và mod: cả 3
+  reviewSlots: Slot[]; // các bước người này được duyệt (admin và mod: cả 3)
+  checkChannels: number[]; // id kênh được kiểm tra phát sóng
+  approveChannels: number[]; // id kênh được duyệt phát sóng
 }
 
 export type AppEnv = { Bindings: Env; Variables: { user: SessionUser; device: string } };

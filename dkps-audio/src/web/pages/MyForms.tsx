@@ -35,10 +35,11 @@ export default function MyForms() {
     queryFn: () => api<{ forms: Row[] }>(`/api/forms?scope=mine${status ? `&status=${status}` : ""}`),
   });
   const returned = (data?.forms ?? []).filter((f) => f.status === "tra_lai").length;
+  const needTape = (data?.forms ?? []).filter((f) => f.status === "da_duyet_nd").length;
 
   const columns: ColumnsType<Row> = [
     { title: "Mã phiếu", dataIndex: "id", width: 100, render: (v: string) => <Link to={`/upload/${v}`}><b>{v}</b></Link> },
-    { title: "Trạng thái", dataIndex: "status", width: 120, render: (v: string, r) => <Tag color={STATUS[v]?.color}>{STATUS[v]?.label ?? v}{r.round > 1 && v === "cho_duyet" ? ` (lần ${r.round})` : ""}</Tag> },
+    { title: "Trạng thái", dataIndex: "status", width: 170, render: (v: string, r) => <Tag color={STATUS[v]?.color}>{STATUS[v]?.label ?? v}{r.round > 1 && v.startsWith("cho_duyet") ? ` (lần ${r.round})` : ""}</Tag> },
     { title: "Kênh", dataIndex: "channelName", width: 130, render: (v: string) => v || "—" },
     { title: "Chương trình", dataIndex: "programName", ellipsis: true, render: (v: string) => v || "—" },
     { title: "Tiêu đề", dataIndex: "title", ellipsis: true, render: (v: string) => v || <span style={{ color: "#999" }}>(chưa nhập)</span> },
@@ -52,10 +53,11 @@ export default function MyForms() {
       <Space style={{ width: "100%", justifyContent: "space-between", marginBottom: 12 }} wrap>
         <Typography.Title level={4} style={{ margin: 0 }}>Phiếu của tôi</Typography.Title>
         <Space>
-          <Select allowClear placeholder="Mọi trạng thái" style={{ width: 160 }} value={status} onChange={setStatus} options={Object.entries(STATUS).map(([value, s]) => ({ value, label: s.label }))} />
+          <Select allowClear placeholder="Mọi trạng thái" style={{ width: 210 }} value={status} onChange={setStatus} options={Object.entries(STATUS).map(([value, s]) => ({ value, label: s.label }))} />
           <Button type="primary" onClick={() => nav("/upload/new?force=1")}>Tạo phiếu mới</Button>
         </Space>
       </Space>
+      {needTape > 0 && <Alert type="success" showIcon style={{ marginBottom: 12 }} title={`Có ${needTape} phiếu đã duyệt nội dung, chờ bạn upload mp3 và gửi duyệt phát sóng.`} />}
       {returned > 0 && <Alert type="error" showIcon style={{ marginBottom: 12 }} title={`Có ${returned} phiếu bị trả lại, cần sửa và gửi duyệt lại.`} />}
       {error && <Alert type="error" showIcon title={(error as Error).message} style={{ marginBottom: 12 }} />}
       <Table rowKey="id" size="small" loading={isLoading} dataSource={data?.forms ?? []} columns={columns} pagination={{ pageSize: 20 }} scroll={{ x: 900 }}

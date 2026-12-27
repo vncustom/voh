@@ -1,15 +1,15 @@
 import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Card, Descriptions, Input, Modal, Radio, Result, Select, Space, Spin, Tag, Timeline, Typography, message } from "antd";
-import { SLOTS, SLOT_LABEL, api } from "../api";
+import { Alert, Button, Card, Descriptions, Input, Modal, Radio, Result, Space, Spin, Tag, Timeline, Typography, message } from "antd";
+import { ACTIVE_SLOT, SLOTS, SLOT_LABEL, api } from "../api";
 import { useAuth } from "../auth";
 import { STATUS, fmtDuration, fmtSize } from "../upload";
 import { RESULT } from "./Review";
 import { ScriptViewer } from "../ScriptViewer";
 import { WaveformPlayer } from "../waveform";
 
-interface FileInfo { id: number; name: string; size: number; version: number; durationSec: number | null }
+interface FileInfo { id: number; name: string; size: number; version: number; durationSec: number | null; md5: string }
 interface Rev { round: number; slot: string; result: string; reviewerName: string; comment: string; reviewedAt: string }
 interface Detail {
   id: string; channelName: string; programName: string; title: string; sapo: string; airDate: string | null; airTime: string | null; radioNo: string;
@@ -18,6 +18,14 @@ interface Detail {
   etereAssetId: string; etereTitle: string; canEditEtere: boolean; mySlots: string[];
 }
 interface Conflict { id: string; title: string }
+
+const DONE_MESSAGE: Record<string, string> = {
+  tra_lai: "Đã trả lại phiếu cho biên tập",
+  da_duyet_nd: "Đã duyệt nội dung, chờ biên tập gửi file mp3",
+  dat_chuan: "Đạt chuẩn phát sóng, chuyển người duyệt phát sóng",
+  hoan_thanh: "Đã duyệt phát sóng — phiếu hoàn thành",
+};
+const REOPENABLE = ["cho_duyet_nd", "da_duyet_nd", "cho_duyet_ps", "dat_chuan", "hoan_thanh"];
 
 const fmtTime = (iso: string) => (iso ? new Date(iso).toLocaleString("vi-VN") : "");
 
@@ -29,24 +37,22 @@ export default function ReviewDetail() {
   const back = canReview ? "/review" : "/forms";
   const isAdmin = !!user?.roles.includes("admin");
   const q = useQuery({ queryKey: ["form", id], queryFn: () => api<{ form: Detail; conflicts: Conflict[] }>(`/api/forms/${id}`) });
-  const [slot, setSlot] = useState<string | undefined>();
   const [result, setResult] = useState<"dat" | "khong_dat">("dat");
   const [comment, setComment] = useState("");
   const [reopen, setReopen] = useState<string | null>(null);
 
   const f = q.data?.form;
   const current = (f?.reviews ?? []).filter((r) => r.round === f?.round);
-  const myOpen: string[] = (f?.mySlots ?? []).filter((s) => current.find((r) => r.slot === s)?.result === "chua");
-  const activeSlot = slot && myOpen.includes(slot) ? slot : myOpen[0];
+  const mine = f?.mySlots[0]; // bước đang đến lượt mình (nếu có)
 
   const afterChange = async () => {
     await qc.invalidateQueries({ queryKey: ["form", id] });
     await qc.invalidateQueries({ queryKey: ["review"] });
   };
   const decide = useMutation({
-    mutationFn: () => api<{ status: string }>(`/api/review/${id}/decide`, { body: { slot: activeSlot, result, comment } }),
+    mutationFn: () => api<{ status: string }>(`/api/review/${id}/decide`, { body: { slot: mine, result, comment } }),
     onSuccess: async (r) => {
-      message.success(r.status === "tra_lai" ? "Đã trả lại phiếu cho biên tập" : r.status === "da_duyet" ? "Phiếu đã đủ 3 suất Đạt — đã duyệt" : "Đã ghi kết quả");
+      message.success(DONE_MESSAGE[r.status] ?? "Đã ghi kết quả");
       setComment("");
       await afterChange();
     },
@@ -77,11 +83,11 @@ export default function ReviewDetail() {
         <Tag color={st?.color}>{st?.label}</Tag>
         <Typography.Text type="secondary">Lần duyệt thứ {f.round}</Typography.Text>
         <div style={{ flex: 1 }} />
-        {isAdmin && (f.status === "cho_duyet" || f.status === "da_duyet") && <Button danger onClick={() => setReopen("")}>Mở lại phiếu</Button>}
+        {isAdmin && REOPENABLE.includes(f.status) && <Button danger onClick={() => setReopen("")}>Mở lại phiếu</Button>}
         <Button onClick={() => nav(back)}>{canReview ? "Về hàng chờ" : "Về danh sách phiếu"}</Button>
       </div>
 
-      {(q.data?.conflicts.length ?? 0) > 0 && f.status !== "da_duyet" && (
+      {(q.data?.conflicts.length ?? 0) > 0 && f.status !== "hoan_thanh" && (
         <Alert type="warning" showIcon title={`Lưu ý: khung giờ này trùng với ${q.data!.conflicts.map((c) => c.id).join(", ")}`} />
       )}
 
@@ -108,6 +114,7 @@ export default function ReviewDetail() {
           <div>
             <Typography.Text strong>File tape: </Typography.Text>
             {f.files.tape ? <><a href={`/api/files/${f.files.tape.id}/stream`} target="_blank" rel="noreferrer">{f.files.tape.name}</a> <Typography.Text type="secondary">({fmtSize(f.files.tape.size)})</Typography.Text></> : "—"}
+            {f.files.tape?.md5 && <div><Typography.Text type="secondary" copyable={{ text: f.files.tape.md5 }}>MD5: {f.files.tape.md5}</Typography.Text></div>}
             {f.files.tape && <div style={{ marginTop: 6 }}><WaveformPlayer key={f.files.tape.id} fileId={f.files.tape.id} size={f.files.tape.size} /></div>}
           </div>
           <div>
@@ -122,13 +129,14 @@ export default function ReviewDetail() {
         </Space>
       </Card>
 
-      <Card title="Kết quả duyệt (lần hiện tại)">
+      <Card title="Các bước duyệt (lần hiện tại)">
         <Space wrap size={[16, 12]}>
-          {SLOTS.map((s) => {
+          {SLOTS.map((s, i) => {
             const r = current.find((x) => x.slot === s);
-            const res = RESULT[r?.result ?? "chua"];
+            const waiting = ACTIVE_SLOT[f.status] === s;
+            const res = r && r.result !== "chua" ? RESULT[r.result] : { label: waiting ? "Đang chờ duyệt" : "Chưa đến lượt", color: waiting ? "processing" : "default" };
             return (
-              <Card key={s} size="small" style={{ minWidth: 240 }} title={SLOT_LABEL[s]}>
+              <Card key={s} size="small" style={{ minWidth: 240, borderColor: waiting ? "#1677ff" : undefined }} title={`${i + 1}. ${SLOT_LABEL[s]}`}>
                 <Tag color={res.color}>{res.label}</Tag>
                 {r && r.result !== "chua" && <div style={{ marginTop: 6 }}><Typography.Text>{r.reviewerName}</Typography.Text><br /><Typography.Text type="secondary" style={{ fontSize: 12 }}>{fmtTime(r.reviewedAt)}</Typography.Text>{r.comment && <div style={{ marginTop: 4 }}>“{r.comment}”</div>}</div>}
               </Card>
@@ -137,17 +145,16 @@ export default function ReviewDetail() {
         </Space>
       </Card>
 
-      {myOpen.length > 0 && (
-        <Card title={`Quyết định của bạn${activeSlot ? ` — ${SLOT_LABEL[activeSlot]}` : ""}`} style={{ borderColor: "#1677ff" }}>
+      {mine && (
+        <Card title={`Quyết định của bạn — ${SLOT_LABEL[mine]}`} style={{ borderColor: "#1677ff" }}>
           <Space orientation="vertical" size={12} style={{ width: "100%", maxWidth: 560 }}>
-            {myOpen.length > 1 && <Select value={activeSlot} onChange={setSlot} options={myOpen.map((s) => ({ value: s, label: SLOT_LABEL[s] }))} style={{ width: 240 }} />}
             <Radio.Group value={result} onChange={(e) => setResult(e.target.value)}>
               <Radio.Button value="dat">Đạt</Radio.Button>
               <Radio.Button value="khong_dat">Không đạt</Radio.Button>
             </Radio.Group>
             <Input.TextArea rows={3} maxLength={1000} showCount value={comment} onChange={(e) => setComment(e.target.value)}
               placeholder={result === "khong_dat" ? "Nhận xét (bắt buộc khi Không đạt)" : "Nhận xét (không bắt buộc)"} />
-            {result === "khong_dat" && <Alert type="warning" showIcon title="Không đạt sẽ trả phiếu về biên tập ngay; các suất còn lại ngừng duyệt." />}
+            {result === "khong_dat" && <Alert type="warning" showIcon title={mine === "noi_dung" ? "Không đạt sẽ trả phiếu về biên tập để sửa và gửi duyệt nội dung lại." : "Không đạt sẽ trả phiếu về biên tập để thay mp3 hoặc đổi giờ, không phải duyệt nội dung lại."} />}
             <Button type="primary" danger={result === "khong_dat"} loading={decide.isPending}
               disabled={result === "khong_dat" && comment.trim().length < 3}
               onClick={() => Modal.confirm({ title: `Xác nhận ${result === "dat" ? "Đạt" : "Không đạt"}?`, content: "Kết quả không sửa lại được.", okText: "Xác nhận", cancelText: "Hủy", onOk: () => decide.mutateAsync().catch(() => undefined) })}>
@@ -174,7 +181,7 @@ export default function ReviewDetail() {
 
       <Modal open={reopen !== null} title="Mở lại phiếu" okText="Mở lại" cancelText="Hủy" okButtonProps={{ danger: true, disabled: (reopen ?? "").trim().length < 3 }} confirmLoading={doReopen.isPending}
         onCancel={() => setReopen(null)} onOk={() => doReopen.mutate()}>
-        <Typography.Paragraph>Phiếu chuyển về trạng thái “Bị trả lại”; mọi kết quả duyệt hiện tại mất hiệu lực và cả 3 suất phải duyệt lại sau khi biên tập gửi lại.</Typography.Paragraph>
+        <Typography.Paragraph>Phiếu chuyển về trạng thái “Bị trả lại”; mọi kết quả duyệt hiện tại mất hiệu lực, phiếu phải duyệt lại từ bước nội dung.</Typography.Paragraph>
         <Input.TextArea rows={3} placeholder="Lý do (bắt buộc)" value={reopen ?? ""} onChange={(e) => setReopen(e.target.value)} />
       </Modal>
     </Space>

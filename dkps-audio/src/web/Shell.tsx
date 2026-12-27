@@ -61,7 +61,7 @@ export default function Shell() {
               <Space size={6}>
                 <span>{user?.fullName || user?.username}</span>
                 <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  {[...(user?.roles.map((r) => ROLE_LABEL[r]) ?? []), ...(user && !has("mod") ? user.reviewSlots.map((s) => SLOT_LABEL[s]) : [])].join(", ")}
+                  {[...new Set([...(user?.roles.map((r) => ROLE_LABEL[r]) ?? []), ...(user && !has("mod") ? user.reviewSlots.map((s) => SLOT_LABEL[s]) : [])])].join(", ")}
                 </Typography.Text>
               </Space>
             </Button>

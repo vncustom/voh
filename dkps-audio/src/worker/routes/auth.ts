@@ -3,6 +3,7 @@ import { deleteCookie, setCookie } from "hono/cookie";
 import type { AppEnv } from "../env";
 import { dummyVerify, hashPassword, needsRehash, safeEqual, signSession, verifyPassword } from "../lib/crypto";
 import {
+  ROLE_COLS,
   SESSION_COOKIE,
   SESSION_TTL_SEC,
   auditStmt,
@@ -32,6 +33,7 @@ interface LoginRow {
   failed_count: number;
   locked_until: string;
   roles: string | null;
+  channel_roles: string | null;
 }
 
 /** Kiểm tra mật khẩu: pw_hash rỗng => so với DEFAULT_PASSWORD (nếu đã cấu hình), ngược lại PBKDF2. */
@@ -74,7 +76,7 @@ auth.post("/login", async (c) => {
 
   const u = await c.env.DB.prepare(
     `SELECT u.username, u.full_name, u.active, u.must_change_pw, u.session_ver, u.ds_ban, u.ds_vai_tro, u.pw_hash, u.failed_count, u.locked_until,
-            (SELECT group_concat(role) FROM user_roles ur WHERE ur.username = u.username) AS roles
+            ${ROLE_COLS}
        FROM users u WHERE u.username = ?`,
   )
     .bind(username)

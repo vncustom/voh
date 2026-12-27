@@ -18,7 +18,12 @@ interface UserRow {
   ds_ban: string;
   ds_vai_tro: string;
   roles: string | null;
+  channel_roles: string | null; // "kiem_tra_ps:1,duyet_ps:3"
 }
+
+/** Cột phụ cần có trong câu SELECT trước khi gọi toSessionUser (bảng users đặt tên u). */
+export const ROLE_COLS = `(SELECT group_concat(role) FROM user_roles ur WHERE ur.username = u.username) AS roles,
+            (SELECT group_concat(role || ':' || channel_id) FROM user_channel_roles cr WHERE cr.username = u.username) AS channel_roles`;
 
 export function adminList(env: AppEnv["Bindings"]): string[] {
   return (env.ADMIN_USERS ?? "")
@@ -30,13 +35,22 @@ export function adminList(env: AppEnv["Bindings"]): string[] {
 export function toSessionUser(env: AppEnv["Bindings"], r: UserRow): SessionUser {
   const roles = new Set<Role>((r.roles ?? "").split(",").filter((x): x is Role => (ROLES as readonly string[]).includes(x)));
   if (adminList(env).includes(r.username)) roles.add("admin");
+  const channels = (slot: string) =>
+    (r.channel_roles ?? "").split(",").filter((x) => x.startsWith(`${slot}:`)).map((x) => Number(x.slice(slot.length + 1)));
+  const checkChannels = channels("kiem_tra_ps");
+  const approveChannels = channels("duyet_ps");
   return {
     username: r.username,
     fullName: r.full_name,
     roles: [...roles],
     mustChangePw: r.must_change_pw === 1,
     dsBan: r.ds_ban,
-    reviewSlots: roles.has("admin") || roles.has("mod") ? [...REVIEW_SLOTS] : reviewSlotsFor(r.ds_ban, r.ds_vai_tro, roles.has("ban_phu_trach")),
+    reviewSlots:
+      roles.has("admin") || roles.has("mod")
+        ? [...REVIEW_SLOTS]
+        : reviewSlotsFor(r.ds_ban, r.ds_vai_tro, roles.has("ban_phu_trach"), checkChannels.length, approveChannels.length),
+    checkChannels,
+    approveChannels,
   };
 }
 
@@ -48,7 +62,7 @@ export async function loadSessionUser(c: Context<AppEnv>): Promise<SessionUser |
   if (!p) return null;
   const r = await c.env.DB.prepare(
     `SELECT u.username, u.full_name, u.active, u.must_change_pw, u.session_ver, u.ds_ban, u.ds_vai_tro,
-            (SELECT group_concat(role) FROM user_roles ur WHERE ur.username = u.username) AS roles
+            ${ROLE_COLS}
        FROM users u WHERE u.username = ?`,
   )
     .bind(p.u)

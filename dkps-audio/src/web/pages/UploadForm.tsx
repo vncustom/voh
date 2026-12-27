@@ -8,18 +8,21 @@ import dayjs from "dayjs";
 import { ApiError, SLOT_LABEL, api } from "../api";
 import { STATUS, UploadError, fmtDuration, fmtSize, readMp3Duration, uploadFile, type FinishResult, type ResumeState } from "../upload";
 import { ScriptViewer } from "../ScriptViewer";
+import { md5OfStream } from "../md5";
 import { WaveformPlayer, computePeaks, savePeaks } from "../waveform";
+import FramePicker from "../FramePicker";
+import { byName, frameQuery, weekdayOf, type FrameSlot } from "../frame";
 
-interface FileInfo { id: number; name: string; size: number; version: number; durationSec: number | null; uploadedAt: string }
+interface FileInfo { id: number; name: string; size: number; version: number; durationSec: number | null; uploadedAt: string; md5: string }
 interface Conflict { id: string; title: string; airStart: string; airEnd: string; status: string }
 interface Review { round: number; slot: string; result: string; reviewerName: string; comment: string; reviewedAt: string }
 interface FormDetail {
   id: string; channelId: number | null; programId: number | null; title: string; sapo: string; airDate: string | null; airTime: string | null; radioNo: string;
-  durationSec: number | null; airStart: string | null; airEnd: string | null; status: string; round: number; canEdit: boolean;
+  durationSec: number | null; airStart: string | null; airEnd: string | null; status: string; round: number; canEdit: boolean; editScope: "full" | "broadcast" | null;
   files: { script: FileInfo | null; tape: FileInfo | null }; reviews: Review[];
   etereAssetId: string; etereTitle: string;
 }
-interface Meta { channels: { id: number; name: string }[]; programs: { id: number; name: string }[] }
+interface Meta { channels: { id: number; name: string }[]; programs: { id: number; name: string; channelIds: number[] }[] }
 
 const Req = () => <span style={{ color: "#ff4d4f", marginLeft: 4 }}>(*)</span>;
 const wordCount = (s: string) => s.trim().split(/\s+/).filter(Boolean).length;
@@ -34,6 +37,9 @@ export default function UploadForm() {
   const [dirty, setDirty] = useState(false);
   const [conflicts, setConflicts] = useState<Conflict[]>([]);
   const [newProgram, setNewProgram] = useState<string | null>(null);
+  const [picker, setPicker] = useState<{ slots: FrameSlot[]; day: number | null; programId?: number } | null>(null);
+  const channelId = Form.useWatch("channelId", form) as number | undefined;
+  const programId = Form.useWatch("programId", form) as number | undefined;
 
   const q = useQuery({
     queryKey: ["form", id],
@@ -115,10 +121,10 @@ export default function UploadForm() {
     mutationFn: async () => {
       await form.validateFields();
       if (dirty && !(await save())) throw new Error("Chưa lưu được phiếu");
-      await api(`/api/forms/${id}/submit`, { body: {} });
+      return api<{ status: string }>(`/api/forms/${id}/submit`, { body: {} });
     },
-    onSuccess: async () => {
-      message.success("Đã gửi duyệt");
+    onSuccess: async (r) => {
+      message.success(r.status === "cho_duyet_nd" ? "Đã gửi duyệt nội dung" : "Đã gửi duyệt phát sóng");
       await refresh();
       nav("/upload/mine");
     },
@@ -141,11 +147,47 @@ export default function UploadForm() {
     const name = (newProgram ?? "").trim();
     if (name.length < 2) return;
     try {
-      const r = await api<{ id: number }>("/api/forms/programs", { body: { name } });
+      const r = await api<{ id: number }>("/api/forms/programs", { body: { name, channelId: form.getFieldValue("channelId") } });
       await qc.invalidateQueries({ queryKey: ["meta"] });
       form.setFieldValue("programId", r.id);
       setDirty(true);
       setNewProgram(null);
+    } catch (e) {
+      message.error((e as Error).message);
+    }
+  }
+
+  /** Chương trình phát trên một kênh; kênh chưa phân chương trình nào thì cho chọn tất cả. */
+  const programsOf = (ch?: number) => {
+    const all = meta.data?.programs ?? [];
+    const own = ch ? all.filter((p) => p.channelIds.includes(ch)) : [];
+    return own.length ? own : all;
+  };
+
+  function applySlot(s: FrameSlot) {
+    const date = form.getFieldValue("airDate");
+    // khung của thứ khác (hoặc chưa chọn ngày): lấy ngày gần nhất có thứ đó
+    const base = date ?? dayjs().startOf("day");
+    const next = base.add((s.weekday - weekdayOf(base) + 7) % 7, "day");
+    form.setFields([
+      { name: "airDate", value: next, errors: [] },
+      { name: "airTime", value: dayjs().hour(Number(s.start.slice(0, 2))).minute(Number(s.start.slice(3, 5))).second(0), errors: [] },
+    ]);
+    setDirty(true);
+    setPicker(null);
+    message.success(`Đã lấy giờ ${s.start} ngày ${next.format("DD/MM/YYYY")} từ khung tham khảo`);
+  }
+
+  async function pickFromFrame() {
+    const v = form.getFieldsValue();
+    if (!v.channelId) return void message.warning("Chọn Kênh sóng trước");
+    try {
+      const { slots } = await qc.fetchQuery(frameQuery(v.channelId));
+      if (!slots.length) return void message.info("Kênh này chưa có khung phát sóng tham khảo");
+      const day = v.airDate ? weekdayOf(v.airDate) : null;
+      const exact = slots.filter((s) => s.weekday === day && s.programId === v.programId);
+      if (exact.length === 1) applySlot(exact[0]);
+      else setPicker({ slots, day, programId: v.programId });
     } catch (e) {
       message.error((e as Error).message);
     }
@@ -158,7 +200,15 @@ export default function UploadForm() {
   const editable = f.canEdit;
   const lastRound = f.reviews.filter((r) => r.round === f.round);
   const rejected = f.status === "tra_lai" ? lastRound.filter((r) => r.result === "khong_dat") : [];
-  const ready = !!(f.files.script && f.files.tape && f.durationSec);
+  // full: khai báo + kịch bản, gửi duyệt nội dung. broadcast: kịch bản đã duyệt, chỉ còn mp3 + giờ phát, gửi duyệt phát sóng.
+  const full = f.editScope === "full";
+  const broadcast = f.editScope === "broadcast";
+  const ready = full ? !!f.files.script : !!(f.files.tape && f.durationSec);
+  const blocked = !ready || (broadcast && conflicts.length > 0);
+  const programOptions = programsOf(channelId);
+  const current = meta.data?.programs.find((p) => p.id === programId);
+  // phiếu cũ có thể đang chọn chương trình không thuộc kênh: vẫn hiện tên
+  const options = [...programOptions, ...(current && !programOptions.includes(current) ? [current] : [])].sort(byName).map((p) => ({ value: p.id, label: p.name }));
 
   return (
     <Space orientation="vertical" size={16} style={{ width: "100%" }}>
@@ -175,12 +225,13 @@ export default function UploadForm() {
         )}
       </div>
 
-      {!editable && <Alert type="info" showIcon title="Phiếu đã gửi duyệt hoặc đã đóng, không thể sửa." />}
+      {!editable && <Alert type="info" showIcon title={f.status === "hoan_thanh" ? "Phiếu đã hoàn thành." : "Phiếu đang chờ duyệt hoặc đã đóng, không thể sửa."} />}
+      {broadcast && f.status === "da_duyet_nd" && <Alert type="success" showIcon title="Kịch bản đã được duyệt. Upload file mp3 rồi bấm Gửi duyệt phát sóng." />}
       {rejected.length > 0 && (
         <Alert
           type="error"
           showIcon
-          title="Phiếu bị trả lại — sửa rồi gửi duyệt lại (cả 3 người duyệt lại từ đầu)"
+          title={broadcast ? "Bị trả lại ở bước phát sóng — thay file mp3 hoặc đổi giờ phát rồi gửi lại (không phải duyệt nội dung lại)" : "Phiếu bị trả lại — sửa rồi gửi duyệt nội dung lại"}
           description={rejected.map((r) => <div key={r.slot}><b>{SLOT_LABEL[r.slot]} ({r.reviewerName}):</b> {r.comment}</div>)}
         />
       )}
@@ -188,13 +239,22 @@ export default function UploadForm() {
         <Alert
           type="error"
           showIcon
-          title="Trùng giờ phát sóng cùng kênh — không thể gửi duyệt"
+          title="Trùng giờ phát sóng cùng kênh — không thể gửi duyệt phát sóng"
           description={conflicts.map((c) => <div key={c.id}>{c.id} “{c.title}” {fmtAir(c.airStart)} – {hhmm(c.airEnd)} ({STATUS[c.status]?.label})</div>)}
         />
       )}
 
       <Card title="1. Khai báo phiếu">
-        <Form form={form} layout="vertical" disabled={!editable} onValuesChange={() => setDirty(true)} style={{ maxWidth: 760 }}
+        <Form form={form} layout="vertical" disabled={!editable} style={{ maxWidth: 760 }}
+          onValuesChange={(c, v) => {
+            const [changed, all] = [c as { channelId?: number }, v as { programId?: number }];
+            setDirty(true);
+            // đổi kênh mà chương trình đang chọn không phát trên kênh mới: chọn lại
+            if (full && changed.channelId && all.programId && !programsOf(changed.channelId).some((p) => p.id === all.programId)) {
+              form.setFieldValue("programId", undefined);
+              message.info("Chương trình đã chọn không phát trên kênh này, hãy chọn lại");
+            }
+          }}
           requiredMark={(label, { required }) => <>{label}{required && <Req />}</>}>
           <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
             <Form.Item name="channelId" label="Kênh sóng" rules={[{ required: true, message: "Chọn kênh sóng" }]} style={{ flex: "1 1 240px" }}>
@@ -203,9 +263,9 @@ export default function UploadForm() {
             <Form.Item label="Tên chương trình" required style={{ flex: "2 1 320px" }}>
               <Space.Compact style={{ width: "100%" }}>
                 <Form.Item name="programId" noStyle rules={[{ required: true, message: "Chọn chương trình" }]}>
-                  <Select showSearch optionFilterProp="label" placeholder="Chọn chương trình" style={{ width: "100%" }} options={meta.data?.programs.map((p) => ({ value: p.id, label: p.name }))} />
+                  <Select disabled={!full} showSearch optionFilterProp="label" placeholder="Chọn chương trình" style={{ width: "100%" }} options={options} />
                 </Form.Item>
-                <Button onClick={() => setNewProgram("")} disabled={!editable}>+ Thêm</Button>
+                <Button onClick={() => setNewProgram("")} disabled={!full}>+ Thêm</Button>
               </Space.Compact>
             </Form.Item>
           </div>
@@ -218,25 +278,30 @@ export default function UploadForm() {
             ]}
             extra={<Form.Item noStyle shouldUpdate={(a, b) => a.title !== b.title}>{() => `${wordCount(form.getFieldValue("title") ?? "")}/22 từ`}</Form.Item>}
           >
-            <Input />
+            <Input disabled={!full} />
           </Form.Item>
           <Form.Item name="sapo" label="Giới thiệu ngắn (Sapo)" rules={[{ required: true, whitespace: true, message: "Nhập giới thiệu ngắn" }]}>
-            <Input.TextArea rows={3} maxLength={500} showCount />
+            <Input.TextArea disabled={!full} rows={3} maxLength={500} showCount />
           </Form.Item>
           <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
-            <Form.Item name="airDate" label="Ngày phát sóng" rules={[{ required: true, message: "Chọn ngày" }]} style={{ flex: "1 1 150px" }}>
+            <Form.Item name="airDate" label="Ngày phát sóng" rules={[{ required: true, message: "Chọn ngày" }]} style={{ flex: "1 1 140px" }}>
               <DatePicker format="DD/MM/YYYY" style={{ width: "100%" }} disabledDate={(d) => !!d && d.isBefore(dayjs().startOf("day")) && d.format("YYYY-MM-DD") !== f.airDate} />
             </Form.Item>
-            <Form.Item name="radioNo" label="Số radio" style={{ flex: "1 1 100px" }}>
+            <Form.Item name="radioNo" label="Số radio" style={{ flex: "1 1 70px" }}>
               <Input maxLength={50} />
             </Form.Item>
-            <Form.Item name="airTime" label="Giờ bắt đầu" rules={[{ required: true, message: "Chọn giờ" }]} style={{ flex: "1 1 110px" }}>
-              <TimePicker format="HH:mm" minuteStep={1} needConfirm={false} style={{ width: "100%" }} />
+            <Form.Item label="Giờ bắt đầu" required style={{ flex: "1 1 190px" }}>
+              <Space.Compact style={{ width: "100%" }}>
+                <Form.Item name="airTime" noStyle rules={[{ required: true, message: "Chọn giờ" }]}>
+                  <TimePicker format="HH:mm" minuteStep={1} needConfirm={false} style={{ width: "100%" }} />
+                </Form.Item>
+                <Button onClick={() => void pickFromFrame()}>Lấy từ khung</Button>
+              </Space.Compact>
             </Form.Item>
-            <Form.Item label="Thời lượng" style={{ flex: "1 1 120px" }}>
+            <Form.Item label="Thời lượng" style={{ flex: "1 1 90px" }}>
               <Input readOnly value={f.durationSec ? fmtDuration(f.durationSec) : "Theo mp3"} />
             </Form.Item>
-            <Form.Item label="Giờ kết thúc" style={{ flex: "1 1 100px" }}>
+            <Form.Item label="Giờ kết thúc" style={{ flex: "1 1 80px" }}>
               <Input readOnly value={f.airEnd ? f.airEnd.slice(11, 19) : "—"} />
             </Form.Item>
           </div>
@@ -260,28 +325,34 @@ export default function UploadForm() {
         <div style={{ display: "grid", gap: 24 }}>
           {editable && <Typography.Text type="secondary">Tên file sau khi upload được tự gắn thêm _kênh_ngàygiờ, ví dụ tenchuongtrinh_fm999_20261217104810.mp3. Thay file khác thì file cũ bị xóa.</Typography.Text>}
           <FileSlot
-            kind="script" title="File kịch bản (.doc, .docx — tối đa 5 MB)" accept=".doc,.docx" formId={f.id}
-            current={f.files.script} editable={editable} beforeUpload={beforeUpload} onDone={async (r) => { setConflicts(r.conflicts); await refresh(); }}
+            kind="script" title="File kịch bản (.doc, .docx — tối đa 5 MB)" required accept=".doc,.docx" formId={f.id}
+            current={f.files.script} editable={full} beforeUpload={beforeUpload} onDone={async (r) => { setConflicts(r.conflicts); await refresh(); }}
           />
           <FileSlot
-            kind="tape" title="File tape (.mp3 — tối đa 500 MB)" accept=".mp3,audio/mpeg" formId={f.id}
+            kind="tape" title={full ? "File tape (.mp3 — tối đa 500 MB, chưa bắt buộc khi gửi duyệt nội dung)" : "File tape (.mp3 — tối đa 500 MB)"}
+            required={!full} accept=".mp3,audio/mpeg" formId={f.id}
             current={f.files.tape} editable={editable} beforeUpload={beforeUpload} onDone={async (r) => { setConflicts(r.conflicts); await refresh(); }}
           />
         </div>
       </Card>
 
       {editable && (
-        <Card title="3. Gửi duyệt">
+        <Card title={full ? "3. Gửi duyệt nội dung" : "3. Gửi duyệt phát sóng"}>
           <Descriptions size="small" column={1} style={{ marginBottom: 12 }}>
-            <Descriptions.Item label="Kịch bản">{f.files.script ? "✔ Đã có" : "✘ Chưa có"}</Descriptions.Item>
-            <Descriptions.Item label="File tape">{f.files.tape ? (f.durationSec ? `✔ Đã có, ${fmtDuration(f.durationSec)}` : "✘ Chưa đọc được thời lượng") : "✘ Chưa có"}</Descriptions.Item>
-            <Descriptions.Item label="Trùng giờ">{conflicts.length ? "✘ Có trùng giờ cùng kênh" : "✔ Không"}</Descriptions.Item>
+            {full && <Descriptions.Item label="Kịch bản">{f.files.script ? "✔ Đã có" : "✘ Chưa có"}</Descriptions.Item>}
+            <Descriptions.Item label="File tape">{f.files.tape ? (f.durationSec ? `✔ Đã có, ${fmtDuration(f.durationSec)}` : "✘ Chưa đọc được thời lượng") : full ? "Chưa có (upload sau khi nội dung được duyệt cũng được)" : "✘ Chưa có"}</Descriptions.Item>
+            {broadcast && <Descriptions.Item label="Trùng giờ">{conflicts.length ? "✘ Có trùng giờ cùng kênh" : "✔ Không"}</Descriptions.Item>}
           </Descriptions>
-          <Popconfirm title="Gửi duyệt?" description="Sau khi gửi, bạn không sửa được phiếu cho đến khi bị trả lại." okText="Gửi duyệt" cancelText="Hủy" onConfirm={() => submit.mutate()} disabled={!ready || conflicts.length > 0}>
-            <Button type="primary" size="large" loading={submit.isPending} disabled={!ready || conflicts.length > 0}>Gửi duyệt</Button>
+          <Popconfirm
+            title={full ? "Gửi duyệt nội dung?" : "Gửi duyệt phát sóng?"}
+            description={full ? "Sau khi gửi, bạn không sửa được phiếu cho đến khi có kết quả." : "Khung giờ phát được giữ từ lúc gửi. Bạn không sửa được phiếu trừ khi bị trả lại."}
+            okText="Gửi duyệt" cancelText="Hủy" onConfirm={() => submit.mutate()} disabled={blocked}>
+            <Button type="primary" size="large" loading={submit.isPending} disabled={blocked}>{full ? "Gửi duyệt nội dung" : "Gửi duyệt phát sóng"}</Button>
           </Popconfirm>
         </Card>
       )}
+
+      {picker && <FramePicker {...picker} onPick={applySlot} onClose={() => setPicker(null)} />}
 
       <Modal open={newProgram !== null} title="Thêm chương trình mới" okText="Thêm" cancelText="Hủy" onCancel={() => setNewProgram(null)} onOk={() => void addProgram()}>
         <Input autoFocus placeholder="Tên chương trình" value={newProgram ?? ""} onChange={(e) => setNewProgram(e.target.value)} onPressEnter={() => void addProgram()} />
@@ -290,8 +361,8 @@ export default function UploadForm() {
   );
 }
 
-function FileSlot({ kind, title, accept, formId, current, editable, beforeUpload, onDone }: {
-  kind: "script" | "tape"; title: string; accept: string; formId: string; current: FileInfo | null; editable: boolean; beforeUpload: () => Promise<boolean>; onDone: (r: FinishResult) => Promise<void>;
+function FileSlot({ kind, title, required, accept, formId, current, editable, beforeUpload, onDone }: {
+  kind: "script" | "tape"; title: string; required?: boolean; accept: string; formId: string; current: FileInfo | null; editable: boolean; beforeUpload: () => Promise<boolean>; onDone: (r: FinishResult) => Promise<void>;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const abort = useRef<AbortController | null>(null);
@@ -330,8 +401,10 @@ function FileSlot({ kind, title, accept, formId, current, editable, beforeUpload
       }
       const { signal } = abort.current;
       const peaks = kind === "tape" ? computePeaks(file.stream(), signal).catch(() => null) : null;
+      const md5 = kind === "tape" ? md5OfStream(file.stream(), signal) : undefined;
+      md5?.catch(() => {}); // lỗi (nếu có) được báo khi chốt file
       const r = await uploadFile({
-        formId, kind, file, durationSec, resume: state, signal,
+        formId, kind, file, durationSec, md5, resume: state, signal,
         onProgress: (sent, total) => {
           setPct(Math.floor((sent / total) * 100));
           const sec = (Date.now() - started.current) / 1000;
@@ -379,7 +452,7 @@ function FileSlot({ kind, title, accept, formId, current, editable, beforeUpload
 
   return (
     <div>
-      <Typography.Text strong>{title}<Req /></Typography.Text>
+      <Typography.Text strong>{title}{required && <Req />}</Typography.Text>
       <div style={{ marginTop: 8 }}>
         {current ? (
           <Space orientation="vertical" size={8} style={{ width: "100%" }}>
@@ -388,6 +461,7 @@ function FileSlot({ kind, title, accept, formId, current, editable, beforeUpload
               <a href={`/api/files/${current.id}/stream`} target="_blank" rel="noreferrer">{current.name}</a>
               <Typography.Text type="secondary">{fmtSize(current.size)}{current.durationSec ? ` · ${fmtDuration(current.durationSec)}` : ""}</Typography.Text>
             </Space>
+            {kind === "tape" && current.md5 && <Typography.Text type="secondary" copyable={{ text: current.md5 }}>MD5: {current.md5}</Typography.Text>}
             {kind === "tape" ? <WaveformPlayer key={current.id} fileId={current.id} size={current.size} /> : <ScriptViewer key={current.id} fileId={current.id} />}
           </Space>
         ) : (

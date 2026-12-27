@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, Button, Form, Input, InputNumber, Modal, Space, Switch, Table, Tabs, Tag, Typography, message } from "antd";
+import { Alert, Button, Form, Input, InputNumber, Modal, Select, Space, Switch, Table, Tabs, Tag, Typography, message } from "antd";
 import { api } from "../api";
 
 interface Ch { id: number; code: string; name: string; sortOrder: number; active: boolean; used: number }
-interface Pr { id: number; name: string; groupName: string; active: boolean; used: number }
+interface Pr { id: number; name: string; groupName: string; active: boolean; used: number; channelIds: number[] }
+const NONE = -1; // lọc "Chưa phân kênh"
 
 export default function Catalog() {
   const qc = useQueryClient();
@@ -12,6 +13,7 @@ export default function Catalog() {
   const [editCh, setEditCh] = useState<Ch | "new" | null>(null);
   const [editPr, setEditPr] = useState<Pr | "new" | null>(null);
   const [search, setSearch] = useState("");
+  const [channel, setChannel] = useState<number | null>(null); // null = tất cả
   const done = async () => {
     await qc.invalidateQueries({ queryKey: ["catalog"] });
     await qc.invalidateQueries({ queryKey: ["meta"] });
@@ -19,7 +21,17 @@ export default function Catalog() {
   const toggleCh = useMutation({ mutationFn: (v: { id: number; active: boolean }) => api(`/api/admin/channels/${v.id}`, { method: "PATCH", body: { active: v.active } }), onSuccess: done, onError: (e) => message.error((e as Error).message) });
   const togglePr = useMutation({ mutationFn: (v: { id: number; active: boolean }) => api(`/api/admin/programs/${v.id}`, { method: "PATCH", body: { active: v.active } }), onSuccess: done, onError: (e) => message.error((e as Error).message) });
 
-  const programs = (q.data?.programs ?? []).filter((p) => !search || p.name.toLowerCase().includes(search.toLowerCase()));
+  const channels = q.data?.channels ?? [];
+  const all = q.data?.programs ?? [];
+  const inChannel = (p: Pr, id: number | null) => id === null || (id === NONE ? !p.channelIds.length : p.channelIds.includes(id));
+  const programs = all
+    .filter((p) => inChannel(p, channel) && (!search || p.name.toLocaleLowerCase("vi").includes(search.toLocaleLowerCase("vi"))))
+    .sort((a, b) => a.name.localeCompare(b.name, "vi"));
+  const filters = [
+    { id: null as number | null, name: "Tất cả" },
+    ...channels.map((c) => ({ id: c.id as number | null, name: c.name })),
+    ...(all.some((p) => !p.channelIds.length) || channel === NONE ? [{ id: NONE as number | null, name: "Chưa phân kênh" }] : []),
+  ];
 
   return (
     <>
@@ -47,13 +59,21 @@ export default function Catalog() {
           key: "pr", label: "Chương trình",
           children: (
             <>
+              <Space wrap style={{ marginBottom: 12, display: "flex" }}>
+                {filters.map((f) => (
+                  <Button key={String(f.id)} shape="round" type={channel === f.id ? "primary" : "default"} onClick={() => setChannel(f.id)}>
+                    {f.name} ({all.filter((p) => inChannel(p, f.id)).length})
+                  </Button>
+                ))}
+              </Space>
               <Space style={{ marginBottom: 12 }}>
                 <Input.Search allowClear placeholder="Tìm chương trình" style={{ width: 260 }} onChange={(e) => setSearch(e.target.value)} />
                 <Button type="primary" onClick={() => setEditPr("new")}>Thêm chương trình</Button>
               </Space>
-              <Table rowKey="id" size="small" loading={q.isLoading} dataSource={programs} pagination={{ pageSize: 20 }} columns={[
-                { title: "Tên chương trình", dataIndex: "name" },
-                { title: "Nhóm", dataIndex: "groupName", width: 160, render: (v: string) => v || "—" },
+              <Table rowKey="id" size="small" loading={q.isLoading} dataSource={programs} pagination={{ pageSize: 20 }} scroll={{ x: 820 }} columns={[
+                { title: "Tên chương trình", dataIndex: "name", width: 240 },
+                { title: "Kênh phát", render: (_, r) => r.channelIds.length ? channels.filter((c) => r.channelIds.includes(c.id)).map((c) => <Tag key={c.id} color="blue">{c.name}</Tag>) : <Tag>Chưa phân kênh</Tag> },
+                { title: "Nhóm", dataIndex: "groupName", width: 90, render: (v: string) => v || "—" },
                 { title: "Số phiếu", dataIndex: "used", width: 90 },
                 { title: "Trạng thái", dataIndex: "active", width: 110, render: (v: boolean, r) => <Space><Switch size="small" checked={v} onChange={(a) => togglePr.mutate({ id: r.id, active: a })} />{!v && <Tag>Ẩn</Tag>}</Space> },
                 { title: "", width: 80, render: (_, r) => <Button size="small" onClick={() => setEditPr(r)}>Sửa</Button> },
@@ -73,10 +93,11 @@ export default function Catalog() {
         </>} />}
 
       {editPr && <EditModal title={editPr === "new" ? "Thêm chương trình" : "Sửa chương trình"} onClose={() => setEditPr(null)} onSaved={async () => { setEditPr(null); await done(); }}
-        initial={editPr === "new" ? {} : editPr}
-        save={(v) => (editPr === "new" ? api("/api/admin/programs", { body: v }) : api(`/api/admin/programs/${editPr.id}`, { method: "PATCH", body: { name: v.name, groupName: v.groupName } }))}
+        initial={editPr === "new" ? { channelIds: channel && channel !== NONE ? [channel] : [] } : editPr}
+        save={(v) => (editPr === "new" ? api("/api/admin/programs", { body: v }) : api(`/api/admin/programs/${editPr.id}`, { method: "PATCH", body: { name: v.name, groupName: v.groupName, channelIds: v.channelIds } }))}
         fields={<>
           <Form.Item name="name" label="Tên chương trình" rules={[{ required: true }]}><Input /></Form.Item>
+          <Form.Item name="channelIds" label="Kênh phát"><Select mode="multiple" options={channels.map((c) => ({ value: c.id, label: c.name }))} /></Form.Item>
           <Form.Item name="groupName" label="Nhóm (không bắt buộc)"><Input /></Form.Item>
         </>} />}
     </>

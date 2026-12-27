@@ -115,14 +115,23 @@ admin.get("/catalog", async (c) => {
       `SELECT c.id, c.code, c.name, c.sort_order, c.active, (SELECT COUNT(*) FROM asset_forms f WHERE f.channel_id = c.id) AS used FROM channels c ORDER BY c.sort_order, c.id`,
     ),
     c.env.DB.prepare(
-      `SELECT p.id, p.name, p.group_name, p.active, (SELECT COUNT(*) FROM asset_forms f WHERE f.program_id = p.id) AS used FROM programs p ORDER BY p.name`,
+      `SELECT p.id, p.name, p.group_name, p.active, (SELECT COUNT(*) FROM asset_forms f WHERE f.program_id = p.id) AS used,
+              (SELECT group_concat(channel_id) FROM program_channels pc WHERE pc.program_id = p.id) AS channel_ids
+         FROM programs p ORDER BY p.name`,
     ),
   ]);
   return c.json({
     channels: (ch.results as Record<string, unknown>[]).map((r) => ({ id: r.id, code: r.code, name: r.name, sortOrder: r.sort_order, active: r.active === 1, used: r.used })),
-    programs: (pr.results as Record<string, unknown>[]).map((r) => ({ id: r.id, name: r.name, groupName: r.group_name, active: r.active === 1, used: r.used })),
+    programs: (pr.results as Record<string, unknown>[]).map((r) => ({
+      id: r.id, name: r.name, groupName: r.group_name, active: r.active === 1, used: r.used,
+      channelIds: r.channel_ids ? String(r.channel_ids).split(",").map(Number) : [],
+    })),
   });
 });
+
+const idList = (v: unknown) => [...new Set((Array.isArray(v) ? v : []).map(Number))].filter((n) => Number.isInteger(n) && n > 0).slice(0, 50);
+const linkStmt = (db: D1Database, programId: number, channelId: number) =>
+  db.prepare("INSERT OR IGNORE INTO program_channels (program_id, channel_id) SELECT ?, id FROM channels WHERE id = ?").bind(programId, channelId);
 
 admin.post("/channels", async (c) => {
   const me = c.get("user");
@@ -168,8 +177,9 @@ admin.post("/programs", async (c) => {
   if (name.length < 2) return c.json({ error: "Tên chương trình tối thiểu 2 ký tự" }, 400);
   const dup = await c.env.DB.prepare("SELECT 1 FROM programs WHERE name = ? COLLATE NOCASE").bind(name).first();
   if (dup) return c.json({ error: "Chương trình đã tồn tại" }, 409);
+  const created = await c.env.DB.prepare("INSERT INTO programs (name, group_name) VALUES (?,?) RETURNING id").bind(name, str(b.groupName, 80)).first<{ id: number }>();
   await c.env.DB.batch([
-    c.env.DB.prepare("INSERT INTO programs (name, group_name) VALUES (?,?)").bind(name, str(b.groupName, 80)),
+    ...idList(b.channelIds).map((ch) => linkStmt(c.env.DB, created!.id, ch)),
     auditStmt(c.env.DB, me.username, "program_create", "program", name),
   ]);
   return c.json({ ok: true }, 201);
@@ -190,10 +200,27 @@ admin.patch("/programs/:id", async (c) => {
   }
   if (b.groupName !== undefined) { sets.push("group_name = ?"); vals.push(str(b.groupName, 80)); }
   if (b.active !== undefined) { sets.push("active = ?"); vals.push(b.active ? 1 : 0); }
-  if (!sets.length) return c.json({ error: "Không có gì để cập nhật" }, 400);
-  const res = await c.env.DB.batch([
-    c.env.DB.prepare(`UPDATE programs SET ${sets.join(", ")} WHERE id = ?`).bind(...vals, id),
+  const channelIds = b.channelIds === undefined ? null : idList(b.channelIds);
+  if (!sets.length && !channelIds) return c.json({ error: "Không có gì để cập nhật" }, 400);
+  if (!(await c.env.DB.prepare("SELECT 1 FROM programs WHERE id = ?").bind(id).first())) return c.json({ error: "Không tìm thấy chương trình" }, 404);
+  if (channelIds) {
+    // kênh còn khung giờ tham khảo của chương trình thì không được bỏ
+    const { results } = await c.env.DB.prepare(
+      "SELECT s.channel_id, c.name, COUNT(*) AS n FROM frame_slots s JOIN channels c ON c.id = s.channel_id WHERE s.program_id = ? GROUP BY s.channel_id",
+    )
+      .bind(id)
+      .all<{ channel_id: number; name: string; n: number }>();
+    const used = results.filter((r) => !channelIds.includes(r.channel_id));
+    if (used.length) {
+      return c.json({ error: `Chương trình còn trong khung tham khảo: ${used.map((r) => `${r.name} (${r.n} khung giờ)`).join(", ")}. Sửa khung trước.` }, 409);
+    }
+  }
+  await c.env.DB.batch([
+    ...(sets.length ? [c.env.DB.prepare(`UPDATE programs SET ${sets.join(", ")} WHERE id = ?`).bind(...vals, id)] : []),
+    ...(channelIds
+      ? [c.env.DB.prepare("DELETE FROM program_channels WHERE program_id = ?").bind(id), ...channelIds.map((ch) => linkStmt(c.env.DB, id, ch))]
+      : []),
     auditStmt(c.env.DB, me.username, "program_update", "program", String(id), b),
   ]);
-  return (res[0].meta.changes ?? 0) ? c.json({ ok: true }) : c.json({ error: "Không tìm thấy chương trình" }, 404);
+  return c.json({ ok: true });
 });

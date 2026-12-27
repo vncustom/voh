@@ -24,13 +24,21 @@ CHANNELS = {
     "FM 92.5 MHz": "FM925",
     "AM 610 KHz": "AM610",
 }
-STATUSES = {"Đã duyệt": "da_duyet", "Chờ duyệt": "cho_duyet", "Bị trả lại": "tra_lai", "Tất cả": "all"}
+STATUSES = {
+    "Hoàn thành": "hoan_thanh",
+    "Đạt chuẩn phát sóng": "dat_chuan",
+    "Chờ duyệt phát sóng": "cho_duyet_ps",
+    "Đã duyệt nội dung": "da_duyet_nd",
+    "Chờ duyệt nội dung": "cho_duyet_nd",
+    "Bị trả lại": "tra_lai",
+    "Tất cả": "all",
+}
 STATUS_LABEL = {v: k for k, v in STATUSES.items()}
 
 # (tên trường API, tiêu đề, độ rộng cột)
 FIELDS = [
     ("id", "Mã phiếu", 70),
-    ("status", "Trạng thái", 85),
+    ("status", "Trạng thái", 140),
     ("airDate", "Ngày phát", 85),
     ("airTime", "Giờ phát", 65),
     ("airEnd", "Kết thúc", 70),
@@ -44,6 +52,7 @@ FIELDS = [
     ("creatorName", "Người tạo", 130),
     ("creatorUnit", "Đơn vị", 120),
     ("tapeFileName", "File mp3", 260),
+    ("tapeMd5", "MD5 file mp3", 230),
     ("scriptFileName", "File kịch bản", 260),
     ("sapo", "Giới thiệu", 260),
     ("submittedAt", "Gửi duyệt lúc", 120),
@@ -105,7 +114,7 @@ class App:
         self.v_from = tk.StringVar(value=today)
         self.v_to = tk.StringVar(value=today)
         self.v_channel = tk.StringVar(value="Tất cả kênh")
-        self.v_status = tk.StringVar(value="Đã duyệt")
+        self.v_status = tk.StringVar(value="Hoàn thành")
         self.v_missing = tk.BooleanVar(value=False)
         self.v_asset = tk.StringVar()
         self.v_title = tk.StringVar()
@@ -146,7 +155,7 @@ class App:
         ttk.Label(opts, text="Kênh").pack(side="left", **pad)
         ttk.Combobox(opts, textvariable=self.v_channel, values=list(CHANNELS), state="readonly", width=16).pack(side="left", **pad)
         ttk.Label(opts, text="Trạng thái").pack(side="left", **pad)
-        ttk.Combobox(opts, textvariable=self.v_status, values=list(STATUSES), state="readonly", width=12).pack(side="left", **pad)
+        ttk.Combobox(opts, textvariable=self.v_status, values=list(STATUSES), state="readonly", width=21).pack(side="left", **pad)
         ttk.Checkbutton(opts, text="Chỉ phiếu chưa đủ mã Etere", variable=self.v_missing).pack(side="left", **pad)
         self.btn_search = ttk.Button(opts, text="Tìm", command=self.search)
         self.btn_search.pack(side="left", padx=px(10))

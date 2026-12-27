@@ -21,6 +21,7 @@ export interface FinishResult {
   fileId: number;
   version: number;
   durationSec: number | null;
+  md5: string;
   conflicts: { id: string; title: string; airStart: string; airEnd: string; status: string }[];
 }
 
@@ -76,6 +77,7 @@ export interface UploadOpts {
   kind: "script" | "tape";
   file: File;
   durationSec?: number;
+  md5?: Promise<string>; // tính song song với upload, chỉ cần khi chốt file
   resume?: ResumeState; // tiếp tục phiên cũ sau khi lỗi
   onProgress: (sent: number, total: number) => void;
   onStatus?: (msg: string) => void;
@@ -181,7 +183,7 @@ export async function uploadFile(o: UploadOpts): Promise<FinishResult> {
     await send(count - 1);
 
     o.onStatus?.("Đang xác nhận với kho lưu trữ…");
-    return await api<FinishResult>(`/api/uploads/${st.uploadId}/finish`, { body: { durationSec: o.durationSec } });
+    return await api<FinishResult>(`/api/uploads/${st.uploadId}/finish`, { body: { durationSec: o.durationSec, md5: await o.md5 } });
   } catch (e) {
     if (signal?.aborted || (e as Error).name === "AbortError") {
       if (state) void api(`/api/uploads/${state.uploadId}`, { method: "DELETE" }).catch(() => {});
@@ -234,8 +236,11 @@ export function fmtSize(bytes: number): string {
 
 export const STATUS: Record<string, { label: string; color: string }> = {
   nhap: { label: "Nháp", color: "default" },
-  cho_duyet: { label: "Chờ duyệt", color: "processing" },
-  da_duyet: { label: "Đã duyệt", color: "success" },
+  cho_duyet_nd: { label: "Chờ duyệt nội dung", color: "processing" },
+  da_duyet_nd: { label: "Đã duyệt nội dung", color: "cyan" },
+  cho_duyet_ps: { label: "Chờ duyệt phát sóng", color: "orange" },
+  dat_chuan: { label: "Đạt chuẩn phát sóng", color: "purple" },
+  hoan_thanh: { label: "Hoàn thành", color: "success" },
   tra_lai: { label: "Bị trả lại", color: "error" },
   huy: { label: "Đã hủy", color: "default" },
 };

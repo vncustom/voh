@@ -38,31 +38,57 @@ export function computeAir(date: string | null, time: string | null, durationSec
   return { start, end: durationSec && durationSec > 0 ? addSeconds(start, durationSec) : null };
 }
 
-export const EDITABLE = ["nhap", "tra_lai"];
-export const OCCUPYING = ["cho_duyet", "da_duyet"];
+export const STATUS_LABEL: Record<string, string> = {
+  nhap: "Nháp",
+  cho_duyet_nd: "Chờ duyệt nội dung",
+  da_duyet_nd: "Đã duyệt nội dung",
+  cho_duyet_ps: "Chờ duyệt phát sóng",
+  dat_chuan: "Đạt chuẩn phát sóng",
+  hoan_thanh: "Hoàn thành",
+  tra_lai: "Bị trả lại",
+  huy: "Đã hủy",
+};
+
+/** Mỗi trạng thái chờ chỉ có đúng một bước đang đến lượt duyệt. */
+export const ACTIVE_SLOT: Record<string, Slot | undefined> = { cho_duyet_nd: "noi_dung", cho_duyet_ps: "kiem_tra_ps", dat_chuan: "duyet_ps" };
+
+/** Trạng thái đã giữ khung giờ phát (đã có mp3 và gửi duyệt phát sóng). */
+const OCCUPYING_SQL = "('cho_duyet_ps','dat_chuan','hoan_thanh')";
 
 interface Owned {
   created_by: string;
   status: string;
+  channel_id: number | null;
   creator_ban?: string | null;
 }
 
 /** Người này có ít nhất một loại suất duyệt. */
 export const isReviewer = (u: SessionUser) => u.reviewSlots.length > 0;
 
-/** Admin và MOD duyệt được phiếu của mọi đơn vị. */
-export const reviewsAnyUnit = (u: SessionUser) => u.roles.includes("admin") || u.roles.includes("mod");
+/** Admin và MOD duyệt được phiếu của mọi đơn vị, mọi kênh. */
+export const approvesAll = (u: SessionUser) => u.roles.includes("admin") || u.roles.includes("mod");
 
-/** Các suất người này được duyệt trên một phiếu cụ thể. Không ai được duyệt phiếu do chính mình tạo. */
-export function slotsFor(u: SessionUser, f: Owned): Slot[] {
-  if (f.created_by === u.username) return [];
-  return u.reviewSlots.filter((s) => s !== "noi_dung" || reviewsAnyUnit(u) || u.dsBan === f.creator_ban);
+/** Bước `slot` của phiếu này có thuộc phạm vi của người này không (đúng đơn vị / đúng kênh). */
+function inScope(u: SessionUser, f: Owned, slot: Slot): boolean {
+  if (approvesAll(u)) return true;
+  if (slot === "noi_dung") return u.dsBan === f.creator_ban;
+  const channels = slot === "kiem_tra_ps" ? u.checkChannels : u.approveChannels;
+  return f.channel_id !== null && channels.includes(f.channel_id);
 }
 
-/** Xem phiếu/tải file: admin, MOD, người tạo, người duyệt được phiếu đó; người khác chỉ khi phiếu đã duyệt. */
+/** Bước người này được duyệt NGAY BÂY GIỜ trên phiếu (0 hoặc 1 bước). Không ai được duyệt phiếu do chính mình tạo. */
+export function slotsFor(u: SessionUser, f: Owned): Slot[] {
+  const s = ACTIVE_SLOT[f.status];
+  return s && f.created_by !== u.username && u.reviewSlots.includes(s) && inScope(u, f, s) ? [s] : [];
+}
+
+/** Người này có tham gia duyệt phiếu ở bước nào đó (không xét đang đến lượt ai). */
+export const isRelated = (u: SessionUser, f: Owned) => f.created_by !== u.username && u.reviewSlots.some((s) => inScope(u, f, s));
+
+/** Xem phiếu/tải file: admin, MOD, người tạo, người duyệt của phiếu đó; người khác chỉ khi phiếu đã hoàn thành. */
 export function canView(u: SessionUser, f: Owned): boolean {
-  if (u.roles.includes("admin") || u.roles.includes("mod") || f.created_by === u.username || f.status === "da_duyet") return true;
-  return f.status !== "nhap" && slotsFor(u, f).length > 0;
+  if (approvesAll(u) || f.created_by === u.username || f.status === "hoan_thanh") return true;
+  return f.status !== "nhap" && isRelated(u, f);
 }
 
 /** Nhập AssetForm ID / Title Etere: MOD hoặc admin, nhưng không phải người tạo phiếu. */
@@ -70,9 +96,19 @@ export function canEditEtere(u: SessionUser, f: Owned): boolean {
   return (u.roles.includes("mod") || u.roles.includes("admin")) && f.created_by !== u.username && f.status !== "nhap" && f.status !== "huy";
 }
 
-export function canEdit(u: SessionUser, f: { created_by: string; status: string }): boolean {
-  return EDITABLE.includes(f.status) && (u.roles.includes("admin") || f.created_by === u.username);
+/**
+ * Phạm vi người tạo (hoặc admin) còn được sửa:
+ * full = mọi thứ (nháp, bị trả lại ở bước nội dung);
+ * broadcast = chỉ kênh, ngày giờ, số radio, mp3 (kịch bản đã duyệt, chờ gửi phát sóng hoặc bị trả lại ở bước phát sóng).
+ */
+export type EditScope = "full" | "broadcast" | null;
+export function editScope(u: SessionUser, f: { created_by: string; status: string; content_approved: number }): EditScope {
+  if (!u.roles.includes("admin") && f.created_by !== u.username) return null;
+  if (f.status === "nhap") return "full";
+  if (f.status === "tra_lai") return f.content_approved ? "broadcast" : "full";
+  return f.status === "da_duyet_nd" ? "broadcast" : null;
 }
+export const canEdit = (u: SessionUser, f: { created_by: string; status: string; content_approved: number }) => editScope(u, f) !== null;
 
 export function safeFileName(name: string): string {
   const base = name
@@ -116,6 +152,7 @@ export interface FormRow {
   air_start: string | null;
   air_end: string | null;
   status: string;
+  content_approved: number;
   round: number;
   created_by: string;
   created_at: string;
@@ -128,6 +165,7 @@ export interface FormRow {
   creator_name?: string | null;
   has_script?: number;
   has_tape?: number;
+  tape_md5?: string | null;
   creator_ban?: string | null;
   etere_asset_id: string;
   etere_title: string;
@@ -135,11 +173,12 @@ export interface FormRow {
 
 export const FORM_COLS = `
   f.seq, f.asset_form_id, f.channel_id, f.program_id, f.title, f.sapo, f.air_date, f.air_time, f.radio_no, f.duration_sec,
-  f.air_start, f.air_end, f.status, f.round, f.created_by, f.created_at, f.updated_by, f.updated_at, f.submitted_at,
+  f.air_start, f.air_end, f.status, f.content_approved, f.round, f.created_by, f.created_at, f.updated_by, f.updated_at, f.submitted_at,
   f.etere_asset_id, f.etere_title,
   c.name AS channel_name, c.code AS channel_code, p.name AS program_name, u.full_name AS creator_name, u.ds_ban AS creator_ban,
   EXISTS (SELECT 1 FROM asset_files a WHERE a.asset_seq = f.seq AND a.kind = 'script' AND a.is_current = 1 AND a.status = 'ready') AS has_script,
-  EXISTS (SELECT 1 FROM asset_files a WHERE a.asset_seq = f.seq AND a.kind = 'tape' AND a.is_current = 1 AND a.status = 'ready') AS has_tape`;
+  EXISTS (SELECT 1 FROM asset_files a WHERE a.asset_seq = f.seq AND a.kind = 'tape' AND a.is_current = 1 AND a.status = 'ready') AS has_tape,
+  (SELECT a.md5 FROM asset_files a WHERE a.asset_seq = f.seq AND a.kind = 'tape' AND a.is_current = 1 AND a.status = 'ready') AS tape_md5`;
 
 export const FORM_FROM = `
   FROM asset_forms f
@@ -169,6 +208,7 @@ export function formDto(r: FormRow) {
     airStart: r.air_start,
     airEnd: r.air_end,
     status: r.status,
+    contentApproved: !!r.content_approved,
     round: r.round,
     createdBy: r.created_by,
     creatorName: r.creator_name || r.created_by,
@@ -178,6 +218,7 @@ export function formDto(r: FormRow) {
     submittedAt: r.submitted_at,
     hasScript: !!r.has_script,
     hasTape: !!r.has_tape,
+    tapeMd5: r.tape_md5 ?? "",
   };
 }
 
@@ -189,7 +230,7 @@ export interface Conflict {
   status: string;
 }
 
-/** Các phiếu khác cùng kênh đang chiếm giờ (cho_duyet / da_duyet) chồng lên [start, end). */
+/** Các phiếu khác cùng kênh đang chiếm giờ chồng lên [start, end). */
 export async function findConflicts(
   db: D1Database,
   channelId: number,
@@ -200,7 +241,7 @@ export async function findConflicts(
   const { results } = await db
     .prepare(
       `SELECT asset_form_id AS id, title, air_start, air_end, status FROM asset_forms
-        WHERE channel_id = ? AND seq <> ? AND status IN ('cho_duyet','da_duyet') AND air_start < ? AND air_end > ?
+        WHERE channel_id = ? AND seq <> ? AND status IN ${OCCUPYING_SQL} AND air_start < ? AND air_end > ?
         ORDER BY air_start LIMIT 5`,
     )
     .bind(channelId, excludeSeq, end, start)

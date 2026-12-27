@@ -11,6 +11,7 @@ const ACTION_LABEL: Record<string, string> = {
   user_reset_password: "Reset mật khẩu", user_import: "Import user", user_bulk_roles: "Gán vai trò hàng loạt", form_create: "Cấp mã phiếu",
   form_update: "Sửa phiếu", form_submit: "Gửi duyệt", form_cancel: "Hủy phiếu", form_autocancel: "Tự hủy phiếu nháp trống", form_reopen: "Mở lại phiếu",
   file_upload: "Upload file", review_decide: "Duyệt phiếu", program_create: "Thêm chương trình", program_update: "Sửa chương trình",
+  frame_save: "Sửa khung tham khảo", frame_delete: "Xóa khung tham khảo",
   channel_create: "Thêm kênh", channel_update: "Sửa kênh", storage_test: "Thử Dropbox",
   form_etere: "Nhập mã Etere", device_register: "Đăng ký máy đối tác", device_remove: "Gỡ máy đối tác",
 };

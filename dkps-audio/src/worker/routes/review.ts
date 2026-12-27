@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import type { AppEnv, SessionUser } from "../env";
 import { auditStmt, authRequired, csrf, nowIso } from "../middleware";
-import { FORM_COLS, FORM_FROM, FORM_SELECT, formDto, isReviewer, parseFormId, reviewsAnyUnit, slotsFor, type FormRow } from "../lib/forms";
+import { ACTIVE_SLOT, FORM_COLS, FORM_FROM, FORM_SELECT, approvesAll, formDto, isReviewer, parseFormId, slotsFor, type FormRow } from "../lib/forms";
 
 export const review = new Hono<AppEnv>();
 review.use("*", csrf, authRequired(), async (c, next) => {
@@ -9,22 +9,23 @@ review.use("*", csrf, authRequired(), async (c, next) => {
   await next();
 });
 
-/** Điều kiện SQL: suất r.slot của phiếu f (người tạo u) đang chờ đúng người này. */
-function pendingForMe(me: SessionUser): { sql: string; binds: string[] } {
-  const binds: string[] = [me.username];
-  const parts = me.reviewSlots.map((s) => {
-    if (s === "noi_dung" && !reviewsAnyUnit(me)) {
-      binds.push(me.dsBan);
-      return "(r.slot = 'noi_dung' AND u.ds_ban = ?)";
-    }
-    binds.push(s);
-    return "r.slot = ?";
-  });
-  return {
-    sql: `f.status = 'cho_duyet' AND f.created_by <> ?
-      AND EXISTS (SELECT 1 FROM reviews r WHERE r.asset_seq = f.seq AND r.round = f.round AND r.result = 'chua' AND (${parts.join(" OR ")}))`,
-    binds,
-  };
+/** Điều kiện SQL: phiếu f (người tạo u) đang đến lượt đúng người này. */
+function pendingForMe(me: SessionUser): { sql: string; binds: (string | number)[] } {
+  const binds: (string | number)[] = [me.username];
+  const all = approvesAll(me);
+  const parts = Object.entries(ACTIVE_SLOT)
+    .filter(([, slot]) => me.reviewSlots.includes(slot!))
+    .map(([status, slot]) => {
+      if (all) return `f.status = '${status}'`;
+      if (slot === "noi_dung") {
+        binds.push(me.dsBan);
+        return `(f.status = '${status}' AND u.ds_ban = ?)`;
+      }
+      const channels = slot === "kiem_tra_ps" ? me.checkChannels : me.approveChannels;
+      binds.push(...channels);
+      return `(f.status = '${status}' AND f.channel_id IN (${channels.map(() => "?").join(",")}))`;
+    });
+  return { sql: `f.created_by <> ? AND (${parts.join(" OR ") || "0"})`, binds };
 }
 
 async function readJson(c: Context<AppEnv>): Promise<Record<string, unknown>> {
@@ -47,7 +48,6 @@ function withSlots(rows: QueueRow[]) {
   }));
 }
 
-// Hàng chờ: phiếu đang cho_duyet mà suất của mình còn "chua"
 review.get("/queue", async (c) => {
   const w = pendingForMe(c.get("user"));
   const { results } = await c.env.DB.prepare(`SELECT ${FORM_COLS}, ${SLOTS_COL} ${FORM_FROM} WHERE ${w.sql} ORDER BY f.air_start, f.seq LIMIT 200`)
@@ -77,7 +77,10 @@ review.get("/count", async (c) => {
   return c.json({ count: r?.n ?? 0 });
 });
 
-// Duyệt một suất. Mỗi suất chỉ quyết định một lần; "Không đạt" trả phiếu về ngay.
+// Trạng thái kế tiếp khi bước đang đến lượt Đạt
+const NEXT: Record<string, string> = { cho_duyet_nd: "da_duyet_nd", cho_duyet_ps: "dat_chuan", dat_chuan: "hoan_thanh" };
+
+// Duyệt bước đang đến lượt. Mỗi bước chỉ quyết định một lần; "Không đạt" trả phiếu về ngay.
 review.post("/:id/decide", async (c) => {
   const me = c.get("user");
   const seq = parseFormId(c.req.param("id"));
@@ -91,42 +94,33 @@ review.post("/:id/decide", async (c) => {
   const form = await c.env.DB.prepare(`${FORM_SELECT} WHERE f.seq = ?`).bind(seq).first<FormRow>();
   if (!form) return c.json({ error: "Không tìm thấy phiếu" }, 404);
   if (form.created_by === me.username) return c.json({ error: "Không được duyệt phiếu do chính mình tạo" }, 403);
-  const allowed: string[] = slotsFor(me, form);
-  let slot = typeof b.slot === "string" ? b.slot : "";
-  if (!slot) {
-    if (allowed.length !== 1) return c.json({ error: "Chọn suất duyệt" }, 400);
-    slot = allowed[0];
-  }
-  if (!allowed.includes(slot)) return c.json({ error: "Bạn không có quyền duyệt suất này" }, 403);
+  const from = form.status;
+  const slot = ACTIVE_SLOT[from];
+  if (!slot) return c.json({ error: "Phiếu không ở trạng thái chờ duyệt" }, 409);
+  // client gửi kèm bước đang xem: nếu phiếu đã sang bước khác thì không ghi nhầm
+  if (typeof b.slot === "string" && b.slot && b.slot !== slot) return c.json({ error: "Phiếu đã chuyển sang bước khác, hãy tải lại trang" }, 409);
+  if (!slotsFor(me, form).includes(slot)) return c.json({ error: "Bạn không có quyền duyệt bước này" }, 403);
 
   const now = nowIso();
   const db = c.env.DB;
-  const stmts = [
-    // 0: ghi kết quả — chỉ khi phiếu còn cho_duyet và suất của round hiện tại chưa ai duyệt
+  const status = result === "dat" ? NEXT[from] : "tra_lai";
+  const res = await db.batch([
+    // 0: ghi kết quả — chỉ khi phiếu vẫn ở đúng bước đó và chưa ai duyệt
     db
       .prepare(
         `UPDATE reviews SET result = ?, reviewer = ?, comment = ?, reviewed_at = ?
           WHERE asset_seq = ? AND slot = ? AND result = 'chua'
-            AND round = (SELECT round FROM asset_forms WHERE seq = ? AND status = 'cho_duyet')`,
+            AND round = (SELECT round FROM asset_forms WHERE seq = ? AND status = ?)`,
       )
-      .bind(result, me.username, comment, now, seq, slot, seq),
+      .bind(result, me.username, comment, now, seq, slot, seq, from),
     // 1: chuyển trạng thái phiếu theo kết quả vừa ghi
-    result === "khong_dat"
-      ? db
-          .prepare(
-            `UPDATE asset_forms SET status = 'tra_lai', updated_by = ?, updated_at = ?
-              WHERE seq = ? AND status = 'cho_duyet'
-                AND EXISTS (SELECT 1 FROM reviews r WHERE r.asset_seq = asset_forms.seq AND r.round = asset_forms.round AND r.slot = ? AND r.reviewed_at = ? AND r.result = 'khong_dat')`,
-          )
-          .bind(me.username, now, seq, slot, now)
-      : db
-          .prepare(
-            `UPDATE asset_forms SET status = 'da_duyet', updated_by = ?, updated_at = ?
-              WHERE seq = ? AND status = 'cho_duyet'
-                AND EXISTS (SELECT 1 FROM reviews r WHERE r.asset_seq = asset_forms.seq AND r.round = asset_forms.round AND r.slot = ? AND r.reviewed_at = ?)
-                AND NOT EXISTS (SELECT 1 FROM reviews r WHERE r.asset_seq = asset_forms.seq AND r.round = asset_forms.round AND r.result <> 'dat')`,
-          )
-          .bind(me.username, now, seq, slot, now),
+    db
+      .prepare(
+        `UPDATE asset_forms SET status = ?, content_approved = MAX(content_approved, ?), updated_by = ?, updated_at = ?
+          WHERE seq = ? AND status = ?
+            AND EXISTS (SELECT 1 FROM reviews r WHERE r.asset_seq = asset_forms.seq AND r.round = asset_forms.round AND r.slot = ? AND r.reviewed_at = ?)`,
+      )
+      .bind(status, status === "da_duyet_nd" ? 1 : 0, me.username, now, seq, from, slot, now),
     // 2: audit (chỉ khi bước 0 thành công)
     db
       .prepare(
@@ -135,18 +129,12 @@ review.post("/:id/decide", async (c) => {
              FROM asset_forms f WHERE f.seq = ? AND EXISTS (SELECT 1 FROM reviews r WHERE r.asset_seq = f.seq AND r.round = f.round AND r.slot = ? AND r.reviewed_at = ?)`,
       )
       .bind(now, me.username, slot, result, seq, slot, now),
-  ];
-  const res = await db.batch(stmts);
-  if ((res[0].meta.changes ?? 0) === 0) {
-    const f = await db.prepare("SELECT status FROM asset_forms WHERE seq = ?").bind(seq).first<{ status: string }>();
-    if (!f) return c.json({ error: "Không tìm thấy phiếu" }, 404);
-    return c.json({ error: f.status === "cho_duyet" ? "Suất này đã có người duyệt" : "Phiếu không còn ở trạng thái chờ duyệt (có thể đã bị trả lại)" }, 409);
-  }
-  const f = await db.prepare("SELECT status FROM asset_forms WHERE seq = ?").bind(seq).first<{ status: string }>();
-  return c.json({ ok: true, status: f?.status });
+  ]);
+  if ((res[0].meta.changes ?? 0) === 0) return c.json({ error: "Bước này đã có người duyệt hoặc phiếu đã chuyển trạng thái" }, 409);
+  return c.json({ ok: true, status });
 });
 
-// Admin mở lại phiếu đang chờ duyệt / đã duyệt: các kết quả duyệt cũ mất hiệu lực, biên tập sửa rồi gửi lại (round mới)
+// Admin mở lại phiếu đã gửi: mọi kết quả duyệt mất hiệu lực, biên tập sửa rồi duyệt lại từ bước nội dung
 review.post("/:id/reopen", async (c) => {
   const me = c.get("user");
   if (!me.roles.includes("admin")) return c.json({ error: "forbidden" }, 403);
@@ -158,9 +146,12 @@ review.post("/:id/reopen", async (c) => {
   if (!f) return c.json({ error: "Không tìm thấy phiếu" }, 404);
   const now = nowIso();
   const res = await c.env.DB.batch([
-    c.env.DB.prepare("UPDATE asset_forms SET status = 'tra_lai', updated_by = ?, updated_at = ? WHERE seq = ? AND status IN ('cho_duyet','da_duyet')").bind(me.username, now, seq),
+    c.env.DB.prepare(
+      `UPDATE asset_forms SET status = 'tra_lai', content_approved = 0, updated_by = ?, updated_at = ?
+        WHERE seq = ? AND status IN ('cho_duyet_nd','da_duyet_nd','cho_duyet_ps','dat_chuan','hoan_thanh')`,
+    ).bind(me.username, now, seq),
     auditStmt(c.env.DB, me.username, "form_reopen", "form", f.asset_form_id, { reason, from: f.status }),
   ]);
-  if ((res[0].meta.changes ?? 0) === 0) return c.json({ error: "Chỉ mở lại được phiếu đang chờ duyệt hoặc đã duyệt" }, 409);
+  if ((res[0].meta.changes ?? 0) === 0) return c.json({ error: "Chỉ mở lại được phiếu đã gửi duyệt" }, 409);
   return c.json({ ok: true });
 });

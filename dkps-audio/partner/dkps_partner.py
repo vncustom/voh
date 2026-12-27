@@ -184,7 +184,7 @@ class DkpsClient:
                     raise DkpsError(0, f"Không kết nối được: {e}") from None
             time.sleep(2 ** attempt)  # ghi lại cùng giá trị không gây tác dụng phụ nên thử lại an toàn
 
-    def forms(self, status="da_duyet", missing=False, channel=None, date_from=None, date_to=None):
+    def forms(self, status="hoan_thanh", missing=False, channel=None, date_from=None, date_to=None):
         """Duyệt qua mọi phiếu khớp bộ lọc (tự lật trang)."""
         # lấy hết rồi mới trả: ghi mã trong lúc lật trang với missing=1 sẽ làm lệch trang
         result, page = [], 1
@@ -215,14 +215,15 @@ def lookup_etere(form):
     """ĐỐI TÁC VIẾT PHẦN NÀY: tra hệ thống Etere để tìm phiếu tương ứng.
 
     Trả về (asset_id, title), hoặc None nếu chưa có trong Etere.
-    Gợi ý khóa đối chiếu: form["tapeFileName"] (tên file mp3, duy nhất theo kênh và giờ upload).
+    Gợi ý khóa đối chiếu: form["tapeFileName"] (tên file mp3, duy nhất theo kênh và giờ upload)
+    hoặc form["tapeMd5"] (MD5 của nội dung file mp3).
     """
     return None
 
 
 def sync(client, write):
-    pending = client.forms(status="da_duyet", missing=True)
-    print(f"{len(pending)} phiếu đã duyệt chưa đủ mã Etere")
+    pending = client.forms(status="hoan_thanh", missing=True)
+    print(f"{len(pending)} phiếu đã hoàn thành chưa đủ mã Etere")
     for form in pending:
         found = lookup_etere(form)
         if not found:
@@ -253,7 +254,8 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("code", help="in mã máy để gửi cho quản trị đăng ký")
     p = sub.add_parser("list", help="liệt kê phiếu")
-    p.add_argument("--status", default="da_duyet", choices=["da_duyet", "cho_duyet", "tra_lai", "all"])
+    p.add_argument("--status", default="hoan_thanh",
+                   choices=["hoan_thanh", "dat_chuan", "cho_duyet_ps", "da_duyet_nd", "cho_duyet_nd", "tra_lai", "all"])
     p.add_argument("--missing", action="store_true", help="chỉ phiếu chưa đủ mã Etere")
     p.add_argument("--channel", help="vd FM999")
     p.add_argument("--from", dest="date_from", help="ngày phát sóng từ, YYYY-MM-DD")

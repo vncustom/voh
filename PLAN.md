@@ -5,6 +5,12 @@
 
 ---
 
+## Cập nhật 27/12/2026 (thay thế các mục duyệt bên dưới)
+
+- **Duyệt tuần tự:** nội dung (kịch bản) → kiểm tra phát sóng → duyệt phát sóng. mp3 không bắt buộc ở lần gửi đầu. Trạng thái: `nhap`, `cho_duyet_nd`, `da_duyet_nd`, `cho_duyet_ps`, `dat_chuan`, `hoan_thanh`, `tra_lai`, `huy`.
+- **Phân quyền:** Kiểm tra / Duyệt phát sóng gán theo người và theo kênh (`user_channel_roles`), không còn suy ra từ Ban Chương trình.
+- **MD5** của file mp3 lưu ở `asset_files.md5`, trình duyệt tính khi upload.
+
 ## Cập nhật 24/12/2026 (thay thế các mục liên quan bên dưới)
 
 - **Trường mới** `AssetForm ID` và `Title Etere` (text; cột `etere_asset_id`, `etere_title`): chỉ vai trò `mod` (hoặc admin) nhập, người tạo phiếu không nhập được. Mã `A<n>` vẫn là **mã phiếu** của app.

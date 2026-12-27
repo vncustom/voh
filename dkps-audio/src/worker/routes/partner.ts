@@ -9,7 +9,8 @@ import { FORM_FROM, FORM_SELECT, isValidDate, parseFormId, type FormRow } from "
 
 export const partner = new Hono<AppEnv>();
 const ACTOR = "partner";
-const STATUSES = ["cho_duyet", "da_duyet", "tra_lai"]; // phiếu nháp và đã hủy không lộ ra ngoài
+const STATUSES = ["cho_duyet_nd", "da_duyet_nd", "cho_duyet_ps", "dat_chuan", "hoan_thanh", "tra_lai"]; // phiếu nháp và đã hủy không lộ ra ngoài
+const ALIASES: Record<string, string> = { da_duyet: "hoan_thanh" }; // tên cũ, app đối tác bản trước còn dùng
 
 const MAX_SKEW_SEC = 300;
 
@@ -60,6 +61,7 @@ const dto = (r: Row) => ({
   airStart: r.air_start,
   airEnd: r.air_end,
   durationSec: r.duration_sec,
+  tapeMd5: r.tape_md5 ?? "",
   creatorName: r.creator_name || r.created_by,
   creatorUnit: r.creator_ban ?? "",
   submittedAt: r.submitted_at,
@@ -77,10 +79,10 @@ async function loadRow(c: Context<AppEnv>): Promise<Row | null> {
   return r && STATUSES.includes(r.status) ? r : null;
 }
 
-// GET /forms?status=da_duyet|cho_duyet|tra_lai|all&missing=1&channel=FM999&from=YYYY-MM-DD&to=YYYY-MM-DD&page=1&pageSize=100
+// GET /forms?status=hoan_thanh|...|all&missing=1&channel=FM999&from=YYYY-MM-DD&to=YYYY-MM-DD&page=1&pageSize=100
 partner.get("/forms", async (c) => {
   const q = (k: string) => (c.req.query(k) ?? "").trim();
-  const status = q("status") || "da_duyet";
+  const status = ALIASES[q("status")] ?? (q("status") || "hoan_thanh");
   if (status !== "all" && !STATUSES.includes(status)) return c.json({ error: `status phải là ${STATUSES.join(", ")} hoặc all` }, 400);
   const where = [status === "all" ? `f.status IN ('${STATUSES.join("','")}')` : "f.status = ?"];
   const binds: (string | number)[] = status === "all" ? [] : [status];

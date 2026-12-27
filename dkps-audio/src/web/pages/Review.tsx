@@ -44,7 +44,7 @@ function List({ kind }: { kind: "queue" | "done" }) {
     { title: "Người tạo", dataIndex: "creatorName", width: 150, ellipsis: true },
     { title: "Gửi lúc", dataIndex: "submittedAt", width: 140, render: (v: string) => (v ? new Date(v).toLocaleString("vi-VN") : "—") },
     kind === "done"
-      ? { title: "Trạng thái", dataIndex: "status", width: 110, render: (v: string) => <Tag color={STATUS[v]?.color}>{STATUS[v]?.label}</Tag> }
+      ? { title: "Trạng thái", dataIndex: "status", width: 170, render: (v: string) => <Tag color={STATUS[v]?.color}>{STATUS[v]?.label}</Tag> }
       : { title: "Các suất duyệt", render: (_, r) => <SlotTags slots={r.slots} /> },
   ];
   return (

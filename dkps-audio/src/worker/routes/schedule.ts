@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../env";
 import { authRequired } from "../middleware";
-import { FORM_SELECT, addSeconds, canEdit, canView, formDto, isValidDate, parseFormId, slotsFor, type FormRow } from "../lib/forms";
+import { FORM_SELECT, addSeconds, approvesAll, canEdit, canView, formDto, isRelated, isValidDate, parseFormId, slotsFor, type FormRow } from "../lib/forms";
 
 export const schedule = new Hono<AppEnv>();
 schedule.use("*", authRequired());
@@ -21,7 +21,7 @@ schedule.get("/", async (c) => {
     "f.air_start IS NOT NULL",
     "f.air_start < ?",
     `COALESCE(f.air_end, datetime(f.air_start, '+${DEFAULT_MINUTES} minutes')) > ?`,
-    "(f.status IN ('cho_duyet','da_duyet','tra_lai') OR (f.status = 'nhap' AND (f.created_by = ? OR ?)))",
+    "(f.status NOT IN ('nhap','huy') OR (f.status = 'nhap' AND (f.created_by = ? OR ?)))",
   ];
   const binds: (string | number)[] = [`${end} 00:00:00`, `${start} 00:00:00`, me.username, me.roles.includes("admin") ? 1 : 0];
   if (channel !== "all") {
@@ -82,8 +82,8 @@ schedule.get("/:id", async (c) => {
       files: { script: file("script"), tape: file("tape") },
       reviews: reviews.map((r) => ({ slot: r.slot, result: r.result, reviewerName: r.reviewer_name, comment: r.comment, reviewedAt: r.reviewed_at })),
       canEdit: canEdit(me, f),
-      canReview: f.status === "cho_duyet" && slotsFor(me, f).length > 0,
-      canOpenReview: f.status !== "nhap" && (me.roles.includes("mod") || me.roles.includes("admin") || slotsFor(me, f).length > 0),
+      canReview: slotsFor(me, f).length > 0,
+      canOpenReview: f.status !== "nhap" && (approvesAll(me) || isRelated(me, f)),
       canViewFiles: canView(me, f),
     },
   });

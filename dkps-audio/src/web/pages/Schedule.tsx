@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Alert, Button, Descriptions, Drawer, Space, Spin, Tag, Typography } from "antd";
+import { Alert, Button, Descriptions, Drawer, Space, Spin, Tabs, Tag, Typography } from "antd";
 import FullCalendar from "@fullcalendar/react";
 import timeGridPlugin from "@fullcalendar/timegrid";
 import listPlugin from "@fullcalendar/list";
@@ -15,6 +15,7 @@ import { STATUS, fmtDuration, fmtSize } from "../upload";
 import { RESULT } from "./Review";
 import { ScriptViewer } from "../ScriptViewer";
 import { WaveformPlayer } from "../waveform";
+import FrameSchedule from "./FrameSchedule";
 
 interface Ev {
   id: string; title: string; programName: string; channelCode: string; channelName: string; status: string; creatorName: string;
@@ -24,6 +25,7 @@ interface Detail {
   id: string; channelName: string; programName: string; title: string; sapo: string; airStart: string | null; airEnd: string | null;
   durationSec: number | null; status: string; round: number; creatorName: string; submittedAt: string; radioNo: string;
   files: { script: { id: number; name: string; size: number } | null; tape: { id: number; name: string; size: number } | null };
+  tapeMd5: string;
   reviews: { slot: string; result: string; reviewerName: string; comment: string; reviewedAt: string }[];
   canEdit: boolean; canReview: boolean; canOpenReview: boolean; canViewFiles: boolean;
   etereAssetId: string; etereTitle: string;
@@ -31,14 +33,49 @@ interface Detail {
 
 const COLOR: Record<string, { bg: string; border: string; text: string }> = {
   nhap: { bg: "#f0f0f0", border: "#bfbfbf", text: "#434343" },
-  cho_duyet: { bg: "#fff1e0", border: "#fa8c16", text: "#873800" },
-  da_duyet: { bg: "#e6f7e1", border: "#52c41a", text: "#135200" },
+  cho_duyet_nd: { bg: "#e6f4ff", border: "#1677ff", text: "#003a8c" },
+  da_duyet_nd: { bg: "#e6fffb", border: "#13c2c2", text: "#00474f" },
+  cho_duyet_ps: { bg: "#fff1e0", border: "#fa8c16", text: "#873800" },
+  dat_chuan: { bg: "#f9f0ff", border: "#722ed1", text: "#22075e" },
+  hoan_thanh: { bg: "#e6f7e1", border: "#52c41a", text: "#135200" },
   tra_lai: { bg: "#fff1f0", border: "#f5222d", text: "#820014" },
 };
 const VIEWS = ["timeGridWeek", "timeGridDay", "listWeek"];
 const hm = (s: string) => s.slice(11, 16);
 
+// Hai tab: lịch phát sóng thực tế (mặc định) và khung phát sóng tham khảo. Dùng chung kênh, kiểu xem, ngày trên URL.
 export default function Schedule() {
+  const [sp, setSp] = useSearchParams();
+  const tab = sp.get("tab") === "frame" ? "frame" : "live";
+  const view = VIEWS.includes(sp.get("view") ?? "") ? sp.get("view")! : "timeGridWeek";
+  const update = (patch: Record<string, string | null>) =>
+    setSp((p) => {
+      const n = new URLSearchParams(p);
+      for (const [k, v] of Object.entries(patch)) v === null ? n.delete(k) : n.set(k, v);
+      return n;
+    }, { replace: true });
+
+  return (
+    <>
+      <Typography.Title level={4}>Lịch phát sóng</Typography.Title>
+      <Tabs
+        activeKey={tab}
+        onChange={(k) => update({ tab: k === "frame" ? "frame" : null, form: null })}
+        items={[{ key: "live", label: "Lịch phát sóng" }, { key: "frame", label: "Khung phát sóng tham khảo" }]}
+      />
+      {tab === "live" ? (
+        <LiveSchedule />
+      ) : (
+        <FrameSchedule
+          channelCode={sp.get("channel") ?? ""} onChannel={(code) => update({ channel: code })} view={view} date={sp.get("date") ?? undefined}
+          onView={(v, date) => (sp.get("view") !== v || sp.get("date") !== date) && update({ view: v, date })}
+        />
+      )}
+    </>
+  );
+}
+
+function LiveSchedule() {
   const [sp, setSp] = useSearchParams();
   const { has } = useAuth();
   const cal = useRef<FullCalendar>(null);
@@ -93,7 +130,6 @@ export default function Schedule() {
         .fc-timegrid-slot{height:2.6em !important}
         .fc-timegrid-event .fc-event-main{overflow:hidden}
         .fc-list-event .ev{font-size:13px}`}</style>
-      <Typography.Title level={4}>Lịch phát sóng</Typography.Title>
       <Space wrap style={{ marginBottom: 8 }}>
         <Button type={channel === "all" ? "primary" : "default"} shape="round" onClick={() => update({ channel: null })}>Tất cả kênh</Button>
         {meta.data?.channels.map((c) => (
@@ -125,7 +161,7 @@ export default function Schedule() {
         slotDuration="00:30:00"
         slotLabelFormat={{ hour: "2-digit", minute: "2-digit", hour12: false }}
         eventTimeFormat={{ hour: "2-digit", minute: "2-digit", hour12: false }}
-        height="calc(100vh - 290px)"
+        height="max(420px, calc(100vh - 350px))"
         expandRows
         events={loadEvents}
         datesSet={(a) => {
@@ -174,6 +210,7 @@ function DetailDrawer({ id, onClose }: { id: string | null; onClose: () => void 
             {f.radioNo && <Descriptions.Item label="Số radio">{f.radioNo}</Descriptions.Item>}
             {f.etereAssetId && <Descriptions.Item label="AssetForm ID">{f.etereAssetId}</Descriptions.Item>}
             {f.etereTitle && <Descriptions.Item label="Title Etere">{f.etereTitle}</Descriptions.Item>}
+            {f.tapeMd5 && <Descriptions.Item label="MD5 file mp3"><Typography.Text copyable>{f.tapeMd5}</Typography.Text></Descriptions.Item>}
             {f.sapo && <Descriptions.Item label="Giới thiệu"><span style={{ whiteSpace: "pre-wrap" }}>{f.sapo}</span></Descriptions.Item>}
           </Descriptions>
 
@@ -215,7 +252,7 @@ function DetailDrawer({ id, onClose }: { id: string | null; onClose: () => void 
                 {!f.files.script && !f.files.tape && <Typography.Text type="secondary">Chưa có file</Typography.Text>}
               </Space>
             ) : (
-              <div><Typography.Text type="secondary">Chỉ người tạo phiếu và người kiểm duyệt xem được file khi phiếu chưa duyệt xong.</Typography.Text></div>
+              <div><Typography.Text type="secondary">Chỉ người tạo phiếu và người kiểm duyệt xem được file khi phiếu chưa hoàn thành.</Typography.Text></div>
             )}
           </div>
 

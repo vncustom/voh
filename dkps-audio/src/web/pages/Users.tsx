@@ -22,12 +22,25 @@ interface U {
   hasPassword: boolean;
   lastLoginAt: string;
   roles: Role[];
+  checkChannels: number[];
+  approveChannels: number[];
   isAppAdmin: boolean;
   autoLeader: boolean; // ds_vai_tro đã là chức vụ lãnh đạo
 }
 
 const BATCH = 80;
-const LEADER_HINT = "MOD: nhập mã Etere, upload và duyệt cả 3 suất của mọi Ban. Ban phụ trách: duyệt nội dung phiếu của người cùng Ban (Ban CT thì duyệt cả phát sóng). Người có chức vụ trưởng/phó trong CSV đã tự có quyền này.";
+const LEADER_HINT = "Duyệt nội dung: duyệt kịch bản của Biên tập cùng Ban (người có chức vụ trưởng/phó trong CSV đã tự có quyền). Kiểm tra / Duyệt phát sóng: chọn từng kênh. MOD: nhập mã Etere, upload, duyệt mọi bước của mọi Ban và kênh.";
+const CHECK_LABEL = "Kiểm tra phát sóng";
+const APPROVE_LABEL = "Duyệt phát sóng";
+const WRAP = { whiteSpace: "normal" } as const; // nhãn dài thì xuống dòng, không tràn sang cột bên
+
+/** Danh sách kênh để chọn và tra tên. */
+function useChannels() {
+  const q = useQuery({ queryKey: ["meta"], queryFn: () => api<{ channels: { id: number; name: string }[] }>("/api/forms/meta"), staleTime: 300_000 });
+  const options = (q.data?.channels ?? []).map((c) => ({ value: c.id, label: c.name }));
+  const name = (id: number) => options.find((o) => o.value === id)?.label ?? `kênh #${id}`;
+  return { options, name };
+}
 const roleOptions = ALL_ROLES.map((r) => ({ value: r, label: ROLE_LABEL[r] }));
 const norm = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/g, "d").replace(/Đ/g, "D").toLowerCase();
 const fmtTime = (iso: string) => (iso ? new Date(iso).toLocaleString("vi-VN") : "—");
@@ -36,7 +49,8 @@ export default function Users() {
   const qc = useQueryClient();
   const { data, isLoading, error } = useQuery({ queryKey: ["users"], queryFn: () => api<{ users: U[] }>("/api/users") });
   const [q, setQ] = useState("");
-  const [roleF, setRoleF] = useState<Role | "none" | undefined>();
+  const [roleF, setRoleF] = useState<Role | "kiem_tra_ps" | "duyet_ps" | "none" | undefined>();
+  const channels = useChannels();
   const [banF, setBanF] = useState<string | undefined>();
   const [selected, setSelected] = useState<React.Key[]>([]);
   const [edit, setEdit] = useState<U | "new" | null>(null);
@@ -50,8 +64,12 @@ export default function Users() {
     const k = norm(q.trim());
     return all.filter((u) => {
       if (k && !norm(`${u.username} ${u.fullName} ${u.email} ${u.dsPhong} ${u.dsTo}`).includes(k)) return false;
-      const hasRole = (r: Role) => u.roles.includes(r) || (r === "ban_phu_trach" && u.autoLeader);
-      if (roleF === "none" ? u.roles.length > 0 || u.autoLeader : roleF && !hasRole(roleF)) return false;
+      const hasRole = (r: NonNullable<typeof roleF>) =>
+        r === "kiem_tra_ps" ? u.checkChannels.length > 0
+        : r === "duyet_ps" ? u.approveChannels.length > 0
+        : u.roles.includes(r as Role) || (r === "ban_phu_trach" && u.autoLeader);
+      const noRole = !u.roles.length && !u.autoLeader && !u.checkChannels.length && !u.approveChannels.length;
+      if (roleF === "none" ? !noRole : roleF && !hasRole(roleF)) return false;
       if (banF && u.dsBan !== banF) return false;
       return true;
     });
@@ -80,14 +98,17 @@ export default function Users() {
     { title: "Email", dataIndex: "email", ellipsis: true, responsive: ["xl"] },
     {
       title: "Vai trò",
+      width: 280,
       dataIndex: "roles",
       render: (rs: Role[], u) => {
         const auto = u.autoLeader && !rs.includes("ban_phu_trach");
-        if (!rs.length && !auto) return <span style={{ color: "#999" }}>—</span>;
+        if (!rs.length && !auto && !u.checkChannels.length && !u.approveChannels.length) return <span style={{ color: "#999" }}>—</span>;
         return (
           <>
             {rs.map((r) => <Tag key={r} color={r === "admin" ? "red" : "blue"}>{ROLE_LABEL[r]}</Tag>)}
-            {auto && <Tag>Ban phụ trách (theo chức vụ)</Tag>}
+            {auto && <Tag style={WRAP}>Duyệt nội dung (theo chức vụ)</Tag>}
+            {u.checkChannels.length > 0 && <Tag color="orange" style={WRAP}>{CHECK_LABEL}: {u.checkChannels.map(channels.name).join(", ")}</Tag>}
+            {u.approveChannels.length > 0 && <Tag color="green" style={WRAP}>{APPROVE_LABEL}: {u.approveChannels.map(channels.name).join(", ")}</Tag>}
           </>
         );
       },
@@ -135,7 +156,7 @@ export default function Users() {
           style={{ width: 200 }}
           value={roleF}
           onChange={setRoleF}
-          options={[{ value: "none", label: "(Chưa có vai trò)" }, ...roleOptions]}
+          options={[{ value: "none", label: "(Chưa có vai trò)" }, ...roleOptions, { value: "kiem_tra_ps", label: CHECK_LABEL }, { value: "duyet_ps", label: APPROVE_LABEL }]}
         />
         <Select allowClear showSearch placeholder="Ban" style={{ width: 220 }} value={banF} onChange={setBanF} options={bans.map((b) => ({ value: b, label: b }))} />
         <Button type="primary" onClick={() => setEdit("new")}>Thêm user</Button>
@@ -150,7 +171,7 @@ export default function Users() {
         columns={columns}
         rowSelection={{ selectedRowKeys: selected, onChange: setSelected, preserveSelectedRowKeys: true }}
         pagination={{ pageSize: 50, showSizeChanger: true, pageSizeOptions: [20, 50, 100], showTotal: (t) => `${t} user` }}
-        scroll={{ x: 900 }}
+        scroll={{ x: 1200 }}
       />
       {edit && <EditModal user={edit === "new" ? null : edit} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); void reload(); }} onResetCustom={(username, password) => resetPw.mutate({ username, password })} />}
       <BulkRolesModal open={bulkOpen} usernames={selected as string[]} onClose={() => setBulkOpen(false)} onDone={() => { setBulkOpen(false); setSelected([]); void reload(); }} />
@@ -163,6 +184,7 @@ function EditModal({ user, onClose, onSaved, onResetCustom }: { user: U | null; 
   const [form] = Form.useForm();
   const [busy, setBusy] = useState(false);
   const [pw, setPw] = useState("");
+  const channels = useChannels();
   async function save() {
     const v = await form.validateFields();
     setBusy(true);
@@ -179,7 +201,7 @@ function EditModal({ user, onClose, onSaved, onResetCustom }: { user: U | null; 
   }
   return (
     <Modal open title={user ? `Sửa ${user.username}` : "Thêm user"} onCancel={onClose} onOk={() => void save()} confirmLoading={busy} okText="Lưu" cancelText="Hủy" width={640} destroyOnHidden>
-      <Form form={form} layout="vertical" initialValues={user ?? { roles: [] }}>
+      <Form form={form} layout="vertical" initialValues={user ?? { roles: [], checkChannels: [], approveChannels: [] }}>
         <Form.Item name="username" label="Tên đăng nhập" rules={[{ required: !user }]}>
           <Input disabled={!!user} />
         </Form.Item>
@@ -196,6 +218,12 @@ function EditModal({ user, onClose, onSaved, onResetCustom }: { user: U | null; 
         </div>
         <Form.Item name="roles" label="Vai trò trong app" extra={LEADER_HINT}>
           <Checkbox.Group options={roleOptions} />
+        </Form.Item>
+        <Form.Item name="checkChannels" label={`${CHECK_LABEL} các kênh`}>
+          <Select mode="multiple" allowClear options={channels.options} placeholder="Không kiểm tra kênh nào" />
+        </Form.Item>
+        <Form.Item name="approveChannels" label={`${APPROVE_LABEL} các kênh`}>
+          <Select mode="multiple" allowClear options={channels.options} placeholder="Không duyệt kênh nào" />
         </Form.Item>
       </Form>
       {user ? (
@@ -215,19 +243,21 @@ function EditModal({ user, onClose, onSaved, onResetCustom }: { user: U | null; 
   );
 }
 
+interface BulkChange { add: Role[]; remove: Role[]; addCheck: number[]; removeCheck: number[]; addApprove: number[]; removeApprove: number[] }
+const NO_CHANGE: BulkChange = { add: [], remove: [], addCheck: [], removeCheck: [], addApprove: [], removeApprove: [] };
+
 function BulkRolesModal({ open, usernames, onClose, onDone }: { open: boolean; usernames: string[]; onClose: () => void; onDone: () => void }) {
-  const [add, setAdd] = useState<Role[]>([]);
-  const [remove, setRemove] = useState<Role[]>([]);
+  const [v, setV] = useState<BulkChange>(NO_CHANGE);
   const [busy, setBusy] = useState(false);
+  const channels = useChannels();
   async function run() {
     setBusy(true);
     try {
       for (let i = 0; i < usernames.length; i += BATCH) {
-        await api("/api/users/bulk-roles", { body: { usernames: usernames.slice(i, i + BATCH), add, remove } });
+        await api("/api/users/bulk-roles", { body: { usernames: usernames.slice(i, i + BATCH), ...v } });
       }
       message.success(`Đã cập nhật ${usernames.length} user`);
-      setAdd([]);
-      setRemove([]);
+      setV(NO_CHANGE);
       onDone();
     } catch (e) {
       message.error((e as Error).message);
@@ -235,13 +265,20 @@ function BulkRolesModal({ open, usernames, onClose, onDone }: { open: boolean; u
       setBusy(false);
     }
   }
+  const pick = (key: keyof BulkChange, options: { value: string | number; label: string }[], placeholder: string) => (
+    <Select mode="multiple" style={{ width: "100%", marginBottom: 8 }} value={v[key] as (string | number)[]} onChange={(x) => setV({ ...v, [key]: x })} options={options} placeholder={placeholder} />
+  );
   return (
-    <Modal open={open} title={`Gán vai trò cho ${usernames.length} user`} onCancel={onClose} onOk={() => void run()} confirmLoading={busy} okButtonProps={{ disabled: add.length + remove.length === 0 }} okText="Áp dụng" cancelText="Hủy" destroyOnHidden>
+    <Modal open={open} title={`Gán vai trò cho ${usernames.length} user`} onCancel={onClose} onOk={() => void run()} confirmLoading={busy} okButtonProps={{ disabled: Object.values(v).every((x) => !x.length) }} okText="Áp dụng" cancelText="Hủy" destroyOnHidden>
       <Typography.Paragraph type="secondary">{LEADER_HINT}</Typography.Paragraph>
-      <Typography.Text>Thêm vai trò</Typography.Text>
-      <Select mode="multiple" style={{ width: "100%", marginBottom: 12 }} value={add} onChange={setAdd} options={roleOptions} placeholder="Chọn vai trò cần thêm" />
-      <Typography.Text>Gỡ vai trò</Typography.Text>
-      <Select mode="multiple" style={{ width: "100%" }} value={remove} onChange={setRemove} options={roleOptions} placeholder="Chọn vai trò cần gỡ" />
+      <Typography.Text strong>Thêm</Typography.Text>
+      {pick("add", roleOptions, "Vai trò cần thêm")}
+      {pick("addCheck", channels.options, `${CHECK_LABEL}: thêm kênh`)}
+      {pick("addApprove", channels.options, `${APPROVE_LABEL}: thêm kênh`)}
+      <Typography.Text strong>Gỡ</Typography.Text>
+      {pick("remove", roleOptions, "Vai trò cần gỡ")}
+      {pick("removeCheck", channels.options, `${CHECK_LABEL}: gỡ kênh`)}
+      {pick("removeApprove", channels.options, `${APPROVE_LABEL}: gỡ kênh`)}
     </Modal>
   );
 }

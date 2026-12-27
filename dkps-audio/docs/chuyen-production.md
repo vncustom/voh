@@ -65,7 +65,7 @@ Làm bước 3 và 4 liền nhau: chỉ xóa file mà giữ phiếu thì phiếu
 ## 5. Dọn tài khoản và bảo mật
 
 1. **Người dùng** → tìm `user`, `test`, `admin` → tắt **Hoạt động** cho mọi tài khoản dùng chung / thử nghiệm.
-2. Xem lại vai trò: lọc theo **Vai trò** (`Biên tập audio`, `MOD`, `Ban phụ trách`), gỡ người chỉ được gán để thử.
+2. Xem lại vai trò: lọc theo **Vai trò** (`Biên tập`, `Duyệt nội dung`, `Kiểm tra phát sóng`, `Duyệt phát sóng`, `MOD`, `Quản trị`), gỡ người chỉ được gán để thử. Kiểm tra mỗi kênh đang dùng đều có người Kiểm tra và người Duyệt phát sóng.
 3. Chương trình gõ thử: **Danh mục** → tắt. Muốn xóa hết danh mục chương trình để nhập lại (chỉ làm sau bước 3):
    ```powershell
    npx wrangler d1 execute dkps-audio --remote --command "DELETE FROM programs"

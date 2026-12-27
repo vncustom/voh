@@ -41,21 +41,26 @@ export interface Me {
   mustChangePw: boolean;
   dsBan: string;
   reviewSlots: Slot[];
+  checkChannels: number[];
+  approveChannels: number[];
 }
 
 export type Role = "admin" | "bien_tap_audio" | "ban_phu_trach" | "mod";
 
+// Kiểm tra / Duyệt phát sóng không nằm ở đây: gán theo từng kênh
 export const ROLE_LABEL: Record<Role, string> = {
-  admin: "Quản trị",
-  bien_tap_audio: "Biên tập audio",
-  ban_phu_trach: "Ban phụ trách",
+  bien_tap_audio: "Biên tập",
+  ban_phu_trach: "Duyệt nội dung",
   mod: "MOD",
+  admin: "Quản trị",
 };
 export const UPLOAD_ROLES: Role[] = ["bien_tap_audio", "mod"];
 export const ALL_ROLES = Object.keys(ROLE_LABEL) as Role[];
 
 export type Slot = "noi_dung" | "kiem_tra_ps" | "duyet_ps";
-export const SLOTS: Slot[] = ["noi_dung", "kiem_tra_ps", "duyet_ps"];
+export const SLOTS: Slot[] = ["noi_dung", "kiem_tra_ps", "duyet_ps"]; // theo đúng thứ tự duyệt
+/** Trạng thái phiếu -> bước đang đến lượt. */
+export const ACTIVE_SLOT: Record<string, Slot | undefined> = { cho_duyet_nd: "noi_dung", cho_duyet_ps: "kiem_tra_ps", dat_chuan: "duyet_ps" };
 export const SLOT_LABEL: Record<string, string> = {
   noi_dung: "Duyệt nội dung",
   kiem_tra_ps: "Kiểm tra phát sóng",

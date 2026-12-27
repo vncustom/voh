@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { UPLOAD_ROLES, type AppEnv } from "../env";
 import { DropboxError, dropbox, getUploadToken } from "../storage/dropbox";
 import { auditStmt, authRequired, csrf, nowIso, requireRole } from "../middleware";
-import { FORM_SELECT, canEdit, canView, computeAir, dayFolder, isReviewer, findConflicts, parseFormId, safeFileName, suffixedName, type FormRow } from "../lib/forms";
+import { FORM_SELECT, canView, editScope, computeAir, dayFolder, isReviewer, findConflicts, parseFormId, safeFileName, suffixedName, type FormRow } from "../lib/forms";
 
 // ---- Upload theo khúc (resumable): trình duyệt gửi THẲNG lên Dropbox upload session -----------------
 // Worker chỉ mở phiên, cấp token ghi tạm và chốt file; dữ liệu file không đi qua Worker.
@@ -12,6 +12,16 @@ uploads.use("*", csrf, authRequired(), requireRole(...UPLOAD_ROLES));
 export const CHUNK_SIZE = 8 * 1024 * 1024; // bội của 4 MiB (bắt buộc với phiên concurrent)
 const LIMITS = { script: 5 * 1024 * 1024, tape: 500 * 1024 * 1024 } as const;
 const EXT = { script: [".doc", ".docx"], tape: [".mp3"] } as const;
+
+// Kịch bản đã duyệt thì không thay được nữa; mp3 thay được cho tới khi gửi duyệt phát sóng
+const canUpload = (u: AppEnv["Variables"]["user"], f: FormRow, kind: "script" | "tape") => {
+  const scope = editScope(u, f);
+  return scope === "full" || (scope === "broadcast" && kind === "tape");
+};
+const EDITABLE_SQL = {
+  script: "(status = 'nhap' OR (status = 'tra_lai' AND content_approved = 0))",
+  tape: "status IN ('nhap','tra_lai','da_duyet_nd')",
+} as const;
 
 interface SessionRow {
   id: string;
@@ -46,7 +56,7 @@ uploads.post("/start", async (c) => {
 
   const f = await c.env.DB.prepare(`${FORM_SELECT} WHERE f.seq = ?`).bind(seq).first<FormRow>();
   if (!f) return c.json({ error: "Không tìm thấy phiếu" }, 404);
-  if (!canEdit(me, f)) return c.json({ error: "Phiếu đã gửi duyệt hoặc bạn không có quyền upload" }, 403);
+  if (!canUpload(me, f, kind)) return c.json({ error: "Phiếu đã gửi duyệt hoặc bạn không có quyền upload" }, 403);
   if (!f.channel_code) return c.json({ error: "Chọn kênh sóng và lưu phiếu trước khi upload file" }, 400);
 
   // mỗi phiếu/loại file chỉ một phiên đang chạy: dọn phiên cũ
@@ -69,7 +79,7 @@ uploads.get("/:uploadId/token", async (c) => {
   if (s instanceof Response) return s;
   const me = c.get("user");
   const f = await c.env.DB.prepare(`${FORM_SELECT} WHERE f.seq = ?`).bind(s.asset_seq).first<FormRow>();
-  if (!f || !canEdit(me, f)) return c.json({ error: "Phiếu đã gửi duyệt hoặc bạn không có quyền upload" }, 403);
+  if (!f || !canUpload(me, f, s.kind)) return c.json({ error: "Phiếu đã gửi duyệt hoặc bạn không có quyền upload" }, 403);
   const accessToken = await getUploadToken(c.env);
   return c.json({ accessToken });
 });
@@ -113,10 +123,14 @@ uploads.post("/:uploadId/finish", async (c) => {
   const me = c.get("user");
   const s = await getSession(c);
   if (s instanceof Response) return s;
-  const body = (await c.req.json().catch(() => ({}))) as { durationSec?: number };
+  const body = (await c.req.json().catch(() => ({}))) as { durationSec?: number; md5?: string };
 
   let durationSec: number | null = null;
+  let md5 = "";
   if (s.kind === "tape") {
+    // MD5 do trình duyệt tính từ file trên máy người upload (file không đi qua máy chủ)
+    md5 = String(body.md5 ?? "").toLowerCase();
+    if (!/^[0-9a-f]{32}$/.test(md5)) return c.json({ error: "Thiếu mã MD5 của file, hãy tải lại trang rồi upload lại" }, 400);
     durationSec = Math.round(Number(body.durationSec));
     if (!Number.isFinite(durationSec) || durationSec < 1 || durationSec > 12 * 3600) {
       return c.json({ error: "Không đọc được thời lượng file mp3" }, 400);
@@ -124,7 +138,7 @@ uploads.post("/:uploadId/finish", async (c) => {
   }
 
   const f = await c.env.DB.prepare(`${FORM_SELECT} WHERE f.seq = ?`).bind(s.asset_seq).first<FormRow>();
-  if (!f || !canEdit(me, f)) return c.json({ error: "Phiếu đã gửi duyệt hoặc bạn không có quyền" }, 403);
+  if (!f || !canUpload(me, f, s.kind)) return c.json({ error: "Phiếu đã gửi duyệt hoặc bạn không có quyền" }, 403);
   if (!f.channel_code) return c.json({ error: "Chọn kênh sóng và lưu phiếu trước khi upload file" }, 400);
 
   const last = await c.env.DB.prepare("SELECT COALESCE(MAX(version), 0) AS v FROM asset_files WHERE asset_seq = ? AND kind = ?")
@@ -165,19 +179,19 @@ uploads.post("/:uploadId/finish", async (c) => {
 
   const air = s.kind === "tape" ? computeAir(f.air_date, f.air_time, durationSec) : { start: f.air_start, end: f.air_end };
   // Ghi nhận chỉ khi phiếu vẫn còn sửa được: nếu vừa được gửi duyệt trong lúc upload thì file đã gắn phải giữ nguyên
-  const editableSql = "EXISTS (SELECT 1 FROM asset_forms WHERE seq = ? AND status IN ('nhap','tra_lai'))";
+  const editableSql = `EXISTS (SELECT 1 FROM asset_forms WHERE seq = ? AND ${EDITABLE_SQL[s.kind]})`;
   const stmts = [
     c.env.DB.prepare(`UPDATE asset_files SET is_current = 0 WHERE asset_seq = ? AND kind = ? AND ${editableSql}`).bind(s.asset_seq, s.kind, s.asset_seq),
     c.env.DB.prepare(
-      `INSERT INTO asset_files (asset_seq, kind, version, original_name, file_name, dropbox_path, size_bytes, dropbox_content_hash, duration_sec, status, is_current, uploaded_by, uploaded_at)
-       SELECT ?,?,?,?,?,?,?,?,?, 'ready', 1, ?, ? WHERE ${editableSql}`,
-    ).bind(s.asset_seq, s.kind, version, s.original_name, fileName, storedPath, meta.size, meta.content_hash ?? "", durationSec, me.username, now, s.asset_seq),
+      `INSERT INTO asset_files (asset_seq, kind, version, original_name, file_name, dropbox_path, size_bytes, dropbox_content_hash, duration_sec, md5, status, is_current, uploaded_by, uploaded_at)
+       SELECT ?,?,?,?,?,?,?,?,?,?, 'ready', 1, ?, ? WHERE ${editableSql}`,
+    ).bind(s.asset_seq, s.kind, version, s.original_name, fileName, storedPath, meta.size, meta.content_hash ?? "", durationSec, md5, me.username, now, s.asset_seq),
     c.env.DB.prepare("DELETE FROM upload_sessions WHERE id = ?").bind(s.id),
   ];
   if (s.kind === "tape") {
     stmts.push(
       c.env.DB.prepare(
-        "UPDATE asset_forms SET duration_sec = ?, air_start = ?, air_end = ?, updated_by = ?, updated_at = ? WHERE seq = ? AND status IN ('nhap','tra_lai')",
+        `UPDATE asset_forms SET duration_sec = ?, air_start = ?, air_end = ?, updated_by = ?, updated_at = ? WHERE seq = ? AND ${EDITABLE_SQL.tape}`,
       ).bind(durationSec, air.start, air.end, me.username, now, s.asset_seq),
     );
   }
@@ -187,12 +201,12 @@ uploads.post("/:uploadId/finish", async (c) => {
     return c.json({ error: "Phiếu đã gửi duyệt, không thay được file" }, 409);
   }
   const fileId = saved[1].meta.last_row_id;
-  await auditStmt(c.env.DB, me.username, "file_upload", "form", f.asset_form_id, { kind: s.kind, version, size: meta.size, path: storedPath }).run();
+  await auditStmt(c.env.DB, me.username, "file_upload", "form", f.asset_form_id, { kind: s.kind, version, size: meta.size, path: storedPath, md5: md5 || undefined }).run();
   await removeOldVersions(c.env, s.asset_seq, s.kind);
 
   // Quy tắc 6(b): có thời lượng rồi thì kiểm tra trùng giờ ngay
   const conflicts = f.channel_id && air.start && air.end ? await findConflicts(c.env.DB, f.channel_id, air.start, air.end, s.asset_seq) : [];
-  return c.json({ ok: true, fileId, version, durationSec, airStart: air.start, airEnd: air.end, conflicts });
+  return c.json({ ok: true, fileId, version, durationSec, md5, airStart: air.start, airEnd: air.end, conflicts });
 });
 
 // ---- Phát / tải file: chuyển hướng tới link tạm Dropbox (hỗ trợ Range) -----------------------------
@@ -202,10 +216,10 @@ files.use("*", authRequired());
 files.get("/:id/stream", async (c) => {
   const me = c.get("user");
   const row = await c.env.DB.prepare(
-    `SELECT a.dropbox_path, f.created_by, f.status, u.ds_ban AS creator_ban FROM asset_files a JOIN asset_forms f ON f.seq = a.asset_seq LEFT JOIN users u ON u.username = f.created_by WHERE a.id = ? AND a.status = 'ready'`,
+    `SELECT a.dropbox_path, f.created_by, f.status, f.channel_id, u.ds_ban AS creator_ban FROM asset_files a JOIN asset_forms f ON f.seq = a.asset_seq LEFT JOIN users u ON u.username = f.created_by WHERE a.id = ? AND a.status = 'ready'`,
   )
     .bind(Number(c.req.param("id")))
-    .first<{ dropbox_path: string; created_by: string; status: string; creator_ban: string }>();
+    .first<{ dropbox_path: string; created_by: string; status: string; channel_id: number | null; creator_ban: string }>();
   if (!row) return c.json({ error: "Không tìm thấy file" }, 404);
   if (!canView(me, row)) return c.json({ error: "forbidden" }, 403);
   const link = await dropbox.temporaryLink(c.env, row.dropbox_path);
@@ -216,10 +230,10 @@ files.get("/:id/stream", async (c) => {
 files.get("/:id/download", async (c) => {
   const me = c.get("user");
   const row = await c.env.DB.prepare(
-    `SELECT a.dropbox_path, a.original_name, a.file_name, f.created_by, f.status, u.ds_ban AS creator_ban FROM asset_files a JOIN asset_forms f ON f.seq = a.asset_seq LEFT JOIN users u ON u.username = f.created_by WHERE a.id = ? AND a.status = 'ready'`,
+    `SELECT a.dropbox_path, a.original_name, a.file_name, f.created_by, f.status, f.channel_id, u.ds_ban AS creator_ban FROM asset_files a JOIN asset_forms f ON f.seq = a.asset_seq LEFT JOIN users u ON u.username = f.created_by WHERE a.id = ? AND a.status = 'ready'`,
   )
     .bind(Number(c.req.param("id")))
-    .first<{ dropbox_path: string; original_name: string; file_name: string; created_by: string; status: string; creator_ban: string }>();
+    .first<{ dropbox_path: string; original_name: string; file_name: string; created_by: string; status: string; channel_id: number | null; creator_ban: string }>();
   if (!row) return c.json({ error: "Không tìm thấy file" }, 404);
   if (!canView(me, row)) return c.json({ error: "forbidden" }, 403);
   const link = await dropbox.temporaryLink(c.env, row.dropbox_path);
@@ -240,11 +254,11 @@ const MAX_PEAKS = 12_000; // 1 + 2000 cột x 2 kênh x 2 byte, mã base64
 
 async function loadFile(c: Context<AppEnv>) {
   return c.env.DB.prepare(
-    `SELECT a.kind, a.dropbox_path, COALESCE(NULLIF(a.file_name, ''), a.original_name) AS name, a.peaks, a.uploaded_by, f.created_by, f.status, u.ds_ban AS creator_ban
+    `SELECT a.kind, a.dropbox_path, COALESCE(NULLIF(a.file_name, ''), a.original_name) AS name, a.peaks, a.uploaded_by, f.created_by, f.status, f.channel_id, u.ds_ban AS creator_ban
        FROM asset_files a JOIN asset_forms f ON f.seq = a.asset_seq LEFT JOIN users u ON u.username = f.created_by WHERE a.id = ? AND a.status = 'ready'`,
   )
     .bind(Number(c.req.param("id")))
-    .first<{ kind: string; dropbox_path: string; name: string; peaks: string; uploaded_by: string; created_by: string; status: string; creator_ban: string }>();
+    .first<{ kind: string; dropbox_path: string; name: string; peaks: string; uploaded_by: string; created_by: string; status: string; channel_id: number | null; creator_ban: string }>();
 }
 
 files.get("/:id/peaks", async (c) => {

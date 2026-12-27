@@ -1,5 +1,6 @@
 import { createContext, useContext, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { message } from "antd";
 import { ApiError, api, type Me, type Role } from "./api";
 
 interface AuthCtx {
@@ -41,9 +42,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return r.user;
     },
     async logout() {
-      await api("/api/auth/logout", { method: "POST", body: {} }).catch(() => {});
-      qc.clear();
-      qc.setQueryData(["me"], null);
+      try {
+        await api("/api/auth/logout", { method: "POST", body: {} });
+      } catch {
+        message.error("Chưa đăng xuất được, kiểm tra mạng rồi thử lại");
+        return;
+      }
+      // tải lại trang: về màn hình đăng nhập và bỏ sạch dữ liệu của người vừa thoát còn trong bộ nhớ
+      window.location.replace("/");
     },
     async refresh() {
       await qc.invalidateQueries({ queryKey: ["me"] });

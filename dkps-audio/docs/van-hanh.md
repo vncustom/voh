@@ -104,14 +104,14 @@ Duyệt **tuần tự**, 3 bước. Không ai được duyệt phiếu của ch�
 
 Tài liệu giao cho đối tác: [doi-tac-api.md](doi-tac-api.md). Giao kèm 2 file trong `partner/`: `dkps_partner.py` và `dkps_partner_gui.pyw`.
 
-Chỉ **máy đã đăng ký** mới gọi được API (tối đa 2 máy), không dùng API key.
+Chỉ **máy đã đăng ký** mới gọi được API (tối đa 3 máy), không dùng API key. Danh sách đầy đủ trường đối tác đọc/ghi được: [doi-tac-du-lieu.md](doi-tac-du-lieu.md).
 
 - **Đăng ký:** đối tác bấm **Sao chép mã máy** trong app và gửi cho bạn. Trên web, mở **Máy đối tác** (MOD và admin), đặt tên, dán mã, bấm **Đăng ký máy**. Nhờ đối tác đọc *Ký hiệu máy* để đối chiếu, tránh đăng ký nhầm mã do người khác gửi.
 - **Gỡ máy:** nút **Gỡ** cùng trang; máy đó mất quyền ngay.
 - **Theo dõi:** cột *Dùng gần nhất* và *IP gần nhất*; trang **Nhật ký**: `form_etere` (kèm tên máy), đăng ký / gỡ máy.
 - Ai có tài khoản MOD/admin đều đăng ký được máy, nên giữ mật khẩu các tài khoản này cẩn thận.
 
-Máy đã đăng ký đọc được thông tin mọi phiếu đã gửi duyệt và ghi được 2 trường Etere; không tải được file, không duyệt, không sửa nội dung phiếu.
+Máy đã đăng ký đọc được mọi trường (kể cả thông tin file và lịch sử duyệt) của mọi phiếu đã gửi duyệt và ghi được 2 trường Etere; không tải được file, không duyệt, không sửa nội dung phiếu.
 
 ## 4. Sao lưu và khôi phục
 
@@ -214,7 +214,7 @@ Phiếu bị trả lại sẽ có nhận xét màu đỏ ở đầu phiếu: s�
 **Chương trình theo kênh và khung phát sóng tham khảo:**
 
 - Mỗi chương trình gán cho một hay nhiều kênh (admin: **Danh mục** → **Chương trình**). Trên phiếu chỉ hiện chương trình của kênh đã chọn; kênh chưa có chương trình nào thì hiện tất cả.
-- **Lịch phát sóng** → tab **Khung phát sóng tham khảo**: khung mẫu theo tuần của từng kênh, tuần nào cũng như nhau. Khung này không giữ chỗ và không ảnh hưởng việc kiểm tra trùng giờ.
+- **Lịch phát sóng** → tab **Khung phát sóng tham khảo**: khung mẫu theo tuần của từng kênh, tuần nào cũng như nhau. Khung này không giữ chỗ và không ảnh hưởng việc kiểm tra trùng giờ. Khung đổi màu theo trạng thái phiếu cùng chương trình có giờ phát chạm vào khung trong ngày đó; bấm vào khung có màu để xem phiếu.
 - Người thuộc **Ban CT** và admin được sửa: bấm vào khung để sửa hoặc xóa (chọn các thứ cần áp dụng), kéo chọn vùng trống hoặc bấm **+ Thêm khung giờ** để thêm.
 - Trên phiếu, nút **Lấy từ khung** (cạnh *Giờ bắt đầu*) điền giờ theo khung; gõ giờ bằng tay vẫn được.
 

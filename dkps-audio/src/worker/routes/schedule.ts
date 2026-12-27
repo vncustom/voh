@@ -36,6 +36,7 @@ schedule.get("/", async (c) => {
     events: results.map((r) => ({
       id: r.asset_form_id,
       title: r.title,
+      programId: r.program_id,
       programName: r.program_name ?? "",
       channelCode: r.channel_code ?? "",
       channelName: r.channel_name ?? "",

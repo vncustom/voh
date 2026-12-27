@@ -2,7 +2,7 @@
 
 Địa chỉ gốc của API: `https://dkps-audio.htv-voh.workers.dev/api/partner/v1`
 
-App của bạn (giao diện tùy bạn) **đọc được** thông tin các phiếu đã gửi duyệt và **chỉ ghi được** 2 trường: `etereAssetId` (ô *AssetForm ID*) và `etereTitle` (ô *Title Etere*). Không tải được file mp3 / kịch bản.
+App của bạn (giao diện tùy bạn) **đọc được** mọi trường của các phiếu đã gửi duyệt (danh sách đầy đủ kèm tên cột: [doi-tac-du-lieu.md](doi-tac-du-lieu.md)) và **chỉ ghi được** 2 trường: `etereAssetId` (ô *AssetForm ID*) và `etereTitle` (ô *Title Etere*). Không tải được file mp3 / kịch bản.
 
 ## Việc cần làm
 
@@ -11,7 +11,7 @@ App của bạn (giao diện tùy bạn) **đọc được** thông tin các phi
 3. [Gọi API](#4-các-lời-gọi): lấy danh sách phiếu, xem một phiếu, ghi mã Etere.
 4. [Xử lý lỗi](#5-mã-lỗi) và [tự kiểm tra](#6-kiểm-tra-trước-khi-dùng-thật) trước khi dùng thật.
 
-Không có API key, tài khoản hay mật khẩu. Chỉ **máy đã đăng ký** mới gọi được, tối đa **2 máy**.
+Không có API key, tài khoản hay mật khẩu. Chỉ **máy đã đăng ký** mới gọi được, tối đa **3 máy**.
 
 ## 1. Khóa của máy và mã máy
 
@@ -271,6 +271,7 @@ Khi lật trang với `missing=1`: phiếu vừa ghi mã sẽ rời danh sách l
 - `tapeMd5`: MD5 (32 ký tự hex) của file mp3, dùng để đối chiếu file sau khi chép. Rỗng nếu chưa có mp3 hoặc file upload trước khi hệ thống có trường này.
 - `id` là mã phiếu của hệ thống đăng ký, **khác** với *AssetForm ID* (`etereAssetId`).
 - Một số trường có thể rỗng hoặc `null` (ví dụ `durationSec`, `airStart` của phiếu bị trả lại).
+- Ví dụ trên chỉ nêu các trường hay dùng. Phiếu trả về còn nhiều trường nữa, gồm `files[]` và `reviews[]`: xem [doi-tac-du-lieu.md](doi-tac-du-lieu.md).
 - Sau này có thể thêm trường mới; app nên bỏ qua trường không biết.
 
 ### 4.3 Ghi mã Etere: `PATCH /forms/{id}/etere`
@@ -333,4 +334,4 @@ python dkps_partner.py code
 python dkps_partner.py list --missing
 ```
 
-App mẫu và app của bạn dùng tên khóa khác nhau thì là **2 máy khác nhau** đối với hệ thống, mỗi cái chiếm một trong 2 chỗ đăng ký. Dùng thử xong nhớ nhờ quản trị gỡ.
+App mẫu và app của bạn dùng tên khóa khác nhau thì là **2 máy khác nhau** đối với hệ thống, mỗi cái chiếm một trong 3 chỗ đăng ký. Dùng thử xong nhớ nhờ quản trị gỡ.

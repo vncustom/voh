@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Alert, AutoComplete, Button, Checkbox, Form, Modal, Popconfirm, Space, TimePicker, Typography, message } from "antd";
+import { Alert, AutoComplete, Button, Checkbox, Form, Modal, Popconfirm, Space, Tag, TimePicker, Typography, message } from "antd";
 import FullCalendar from "@fullcalendar/react";
 import timeGridPlugin from "@fullcalendar/timegrid";
 import listPlugin from "@fullcalendar/list";
@@ -10,15 +10,31 @@ import type { EventInput } from "@fullcalendar/core";
 import dayjs, { type Dayjs } from "dayjs";
 import { api } from "../api";
 import { WEEKDAYS, byName, frameQuery, weekdayOf, type FrameSlot } from "../frame";
+import { COLOR, StatusLegend } from "../statusStyle";
+import { STATUS } from "../upload";
 
 interface Meta { channels: { id: number; code: string; name: string }[]; programs: { id: number; name: string; channelIds: number[] }[] }
-/** Khung đang sửa; id = undefined là thêm mới. */
-interface Draft { id?: number; weekday: number; start: string; end: string; programName: string; programId?: number }
+/** Phiếu thật trên lịch phát sóng (rút gọn). */
+interface Booked { id: string; programId: number | null; status: string; title: string; start: string; end: string; estimated: boolean }
+/** Khung đang sửa; id = undefined là thêm mới. `forms`: phiếu đang nằm trong khung ở ngày được bấm. */
+interface Draft { id?: number; weekday: number; start: string; end: string; programName: string; programId?: number; forms?: Booked[] }
+
+// Một khung có nhiều phiếu: lấy màu của phiếu đi xa nhất trong quy trình.
+const RANK = ["nhap", "tra_lai", "cho_duyet_nd", "da_duyet_nd", "cho_duyet_ps", "dat_chuan", "hoan_thanh"];
+const EMPTY = { bg: "#ffffff", border: "#c9d1d9", text: "#262626" };
 
 const toTime = (s: string) => dayjs().hour(Number(s.slice(0, 2)) % 24).minute(Number(s.slice(3, 5))).second(0);
 
-export default function FrameSchedule({ channelCode, onChannel, view, date, onView }: {
+// Để ngoài component: object mới ở mỗi lần vẽ làm FullCalendar tính lại và cuộn về đầu.
+const PLUGINS = [timeGridPlugin, listPlugin, interactionPlugin];
+const LOCALES = [viLocale];
+const TOOLBAR = { left: "prev,next today", center: "title", right: "timeGridWeek,timeGridDay,listWeek" };
+const BUTTONS = { today: "Hôm nay", week: "Tuần", day: "Ngày", list: "Lịch biểu" };
+const TIME = { hour: "2-digit", minute: "2-digit", hour12: false } as const;
+
+export default function FrameSchedule({ channelCode, onChannel, view, date, onView, onOpenForm }: {
   channelCode: string; onChannel: (code: string) => void; view: string; date?: string; onView: (view: string, date: string) => void;
+  onOpenForm: (id: string) => void;
 }) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const meta = useQuery({ queryKey: ["meta"], queryFn: () => api<Meta>("/api/forms/meta"), staleTime: 300_000 });
@@ -26,6 +42,18 @@ export default function FrameSchedule({ channelCode, onChannel, view, date, onVi
   const q = useQuery({ ...frameQuery(channel?.id ?? 0), enabled: !!channel });
   const slots = q.data?.slots;
   const canEdit = q.data?.canEdit ?? false;
+
+  // phiếu đã đăng ký trong khoảng ngày đang xem, để tô màu khung theo trạng thái
+  // chuỗi "ngàyđầu,ngàycuối": datesSet được gọi lại sau mỗi lần vẽ, giá trị không đổi thì React không vẽ tiếp
+  const [range, setRange] = useState("");
+  const [from, to] = range.split(",");
+  const booked = useQuery({
+    queryKey: ["frame-forms", channel?.code, range],
+    enabled: !!channel && !!range,
+    queryFn: () => api<{ events: Booked[] }>(`/api/schedule?channel=${encodeURIComponent(channel!.code)}&start=${from}&end=${to}`),
+    refetchInterval: 60_000,
+  });
+  const forms = booked.data?.events;
 
   // Khung mẫu theo thứ -> sự kiện cho đúng những ngày đang xem. Phải ổn định giữa các lần render.
   const events = useMemo(
@@ -35,26 +63,39 @@ export default function FrameSchedule({ channelCode, onChannel, view, date, onVi
         const day = d.format("YYYY-MM-DD");
         for (const s of slots ?? []) {
           if (s.weekday !== weekdayOf(d)) continue;
+          const start = `${day}T${s.start}:00`;
+          const end = s.end === "24:00" ? `${d.add(1, "day").format("YYYY-MM-DD")}T00:00:00` : `${day}T${s.end}:00`;
+          // phiếu cùng chương trình, có giờ phát chạm vào khung này
+          const mine = (forms ?? [])
+            .filter((f) => f.programId === s.programId && f.start < end && f.end > start)
+            .sort((a, b) => RANK.indexOf(b.status) - RANK.indexOf(a.status));
+          const c = (mine[0] && COLOR[mine[0].status]) || EMPTY;
           out.push({
-            id: `${s.id}-${day}`, title: s.programName, start: `${day}T${s.start}:00`,
-            end: s.end === "24:00" ? `${d.add(1, "day").format("YYYY-MM-DD")}T00:00:00` : `${day}T${s.end}:00`,
-            extendedProps: { slot: s },
+            id: `${s.id}-${day}`, title: s.programName, start, end,
+            backgroundColor: c.bg, borderColor: c.border, textColor: c.text,
+            classNames: mine[0]?.estimated ? ["ev-est"] : mine.length ? ["has-form"] : [],
+            extendedProps: { slot: s, forms: mine },
           });
         }
       }
       ok(out);
     },
-    [slots],
+    [slots, forms],
   );
 
-  const open = (s: FrameSlot) => setDraft({ id: s.id, weekday: s.weekday, start: s.start, end: s.end, programName: s.programName, programId: s.programId });
+  // Ban Chương trình: mở cửa sổ sửa khung (kèm danh sách phiếu). Người khác: mở chi tiết phiếu trong khung.
+  const open = (s: FrameSlot, mine: Booked[]) => {
+    if (canEdit) setDraft({ id: s.id, weekday: s.weekday, start: s.start, end: s.end, programName: s.programName, programId: s.programId, forms: mine });
+    else if (mine[0]) onOpenForm(mine[0].id);
+  };
 
   return (
     <>
       <style>{`.frame-cal .fc-timegrid-slot{height:2em !important}
-        .frame-cal .fc-event{background:#8ee4fa;border-color:#1590b3;color:#00262f}
-        .frame-cal .fc-timegrid-event .fc-event-main{overflow:hidden;color:#00262f}
-        .frame-cal.can-edit .fc-event{cursor:pointer}
+        .frame-cal .fc-timegrid-event .fc-event-main{overflow:hidden}
+        .frame-cal .fc-event.has-form, .frame-cal .fc-event.ev-est, .frame-cal.can-edit .fc-event{cursor:pointer}
+        .frame-cal .fc-event.has-form, .frame-cal .fc-event.ev-est{border-width:2px}
+        .frame-cal .fc-event.ev-est{border-style:dashed !important}
         .frame-cal .fr{font-size:11px;line-height:1.15;padding:0 3px;overflow:hidden;height:100%}`}</style>
       <Space wrap style={{ marginBottom: 8 }}>
         {meta.data?.channels.map((c) => (
@@ -64,35 +105,41 @@ export default function FrameSchedule({ channelCode, onChannel, view, date, onVi
       </Space>
       <div style={{ marginBottom: 8 }}>
         <Typography.Text type="secondary">
-          Khung tham khảo lặp lại hằng tuần, giúp biết giờ phát của chương trình; không phải lịch đã đăng ký.
+          Khung tham khảo lặp lại hằng tuần; màu cho biết tình trạng phiếu của chương trình trong ngày đang xem, bấm vào khung có màu để xem phiếu.
           {canEdit && " Bấm vào khung để sửa, hoặc kéo chọn vùng trống để thêm."}
         </Typography.Text>
       </div>
+      <StatusLegend empty={EMPTY} />
       {q.error && <Alert type="error" showIcon title={(q.error as Error).message} />}
+      {booked.error && <Alert type="error" showIcon title={(booked.error as Error).message} />}
       {slots && !slots.length && <Alert type="info" showIcon style={{ marginBottom: 8 }} title={`Kênh ${channel?.name} chưa có khung phát sóng tham khảo.`} />}
       <div className={`frame-cal${canEdit ? " can-edit" : ""}`}>
         <FullCalendar
-          plugins={[timeGridPlugin, listPlugin, interactionPlugin]}
-          locales={[viLocale]}
+          plugins={PLUGINS}
+          locales={LOCALES}
           locale="vi"
           firstDay={1}
           initialView={view}
           initialDate={date}
-          headerToolbar={{ left: "prev,next today", center: "title", right: "timeGridWeek,timeGridDay,listWeek" }}
-          buttonText={{ today: "Hôm nay", week: "Tuần", day: "Ngày", list: "Lịch biểu" }}
+          headerToolbar={TOOLBAR}
+          buttonText={BUTTONS}
           weekNumbers
           weekText="Tuần"
           allDaySlot={false}
           nowIndicator
           scrollTime="05:00:00"
+          scrollTimeReset={false}
           slotDuration="00:15:00"
           slotLabelInterval="00:15"
-          slotLabelFormat={{ hour: "2-digit", minute: "2-digit", hour12: false }}
-          eventTimeFormat={{ hour: "2-digit", minute: "2-digit", hour12: false }}
+          slotLabelFormat={TIME}
+          eventTimeFormat={TIME}
           eventMinHeight={8}
-          height="max(420px, calc(100vh - 370px))"
+          height="max(420px, calc(100vh - 400px))"
           events={events}
-          datesSet={(a) => onView(a.view.type, dayjs(a.view.currentStart).format("YYYY-MM-DD"))}
+          datesSet={(a) => {
+            setRange(`${dayjs(a.view.activeStart).format("YYYY-MM-DD")},${dayjs(a.view.activeEnd).format("YYYY-MM-DD")}`);
+            onView(a.view.type, dayjs(a.view.currentStart).format("YYYY-MM-DD"));
+          }}
           selectable={canEdit}
           selectMirror
           select={(i) => {
@@ -100,29 +147,33 @@ export default function FrameSchedule({ channelCode, onChannel, view, date, onVi
             const end = dayjs(i.end);
             setDraft({ weekday: weekdayOf(start), start: start.format("HH:mm"), end: end.isAfter(start, "day") ? "24:00" : end.format("HH:mm"), programName: "" });
           }}
-          eventClick={(i) => canEdit && open(i.event.extendedProps.slot as FrameSlot)}
+          eventClick={(i) => open(i.event.extendedProps.slot as FrameSlot, i.event.extendedProps.forms as Booked[])}
           eventDidMount={(i) => {
-            const s = i.event.extendedProps.slot as FrameSlot;
-            i.el.title = `${s.programName} (${s.start} – ${s.end})`;
+            const s = i.event.extendedProps.slot as FrameSlot | undefined;
+            if (!s) return;
+            const mine = (i.event.extendedProps.forms ?? []) as Booked[];
+            i.el.title = [`${s.programName} (${s.start} – ${s.end})`, ...mine.map((f) => `${f.id} · ${STATUS[f.status]?.label} · ${f.title}`)].join("\n");
           }}
           eventContent={(a) => {
             const s = a.event.extendedProps.slot as FrameSlot | undefined;
             if (!s) return undefined; // khung nháp khi đang kéo chọn
             if (a.view.type.startsWith("list")) return <>{s.programName}</>;
-            return <div className="fr"><b>{s.programName}</b> <span>{s.start}–{s.end}</span></div>;
+            return <div className="fr"><b>{s.programName}</b></div>;
           }}
           noEventsContent="Chưa có khung phát sóng tham khảo"
         />
       </div>
       {draft && channel && (
-        <SlotModal key={`${draft.id ?? "new"}-${draft.weekday}-${draft.start}`} draft={draft} channel={channel} slots={slots ?? []} programs={meta.data?.programs ?? []} onClose={() => setDraft(null)} />
+        <SlotModal key={`${draft.id ?? "new"}-${draft.weekday}-${draft.start}`} draft={draft} channel={channel} slots={slots ?? []} programs={meta.data?.programs ?? []} onClose={() => setDraft(null)}
+          onOpenForm={(id) => { setDraft(null); onOpenForm(id); }} />
       )}
     </>
   );
 }
 
-function SlotModal({ draft, channel, slots, programs, onClose }: {
+function SlotModal({ draft, channel, slots, programs, onClose, onOpenForm }: {
   draft: Draft; channel: { id: number; name: string }; slots: FrameSlot[]; programs: Meta["programs"]; onClose: () => void;
+  onOpenForm: (id: string) => void;
 }) {
   const qc = useQueryClient();
   const [form] = Form.useForm<{ program: string; weekdays: number[]; start: Dayjs; end: Dayjs }>();
@@ -199,6 +250,18 @@ function SlotModal({ draft, channel, slots, programs, onClose }: {
         </div>
       }
     >
+      {!!draft.forms?.length && (
+        <div style={{ marginBottom: 12 }}>
+          <Typography.Text strong>Phiếu trong khung này</Typography.Text>
+          {draft.forms.map((f) => (
+            <div key={f.id} style={{ display: "flex", gap: 8, alignItems: "baseline", marginTop: 4 }}>
+              <Button size="small" onClick={() => onOpenForm(f.id)}>Xem {f.id}</Button>
+              <Tag color={STATUS[f.status]?.color} style={{ margin: 0 }}>{STATUS[f.status]?.label}</Tag>
+              <span>{f.title}</span>
+            </div>
+          ))}
+        </div>
+      )}
       <Form form={form} layout="vertical" initialValues={{ program: draft.programName, weekdays: [draft.weekday], start: toTime(draft.start), end: toTime(draft.end) }}>
         <Form.Item name="program" label="Chương trình" rules={[{ required: true, whitespace: true, min: 2, message: "Chọn hoặc gõ tên chương trình" }]} extra="Gõ tên mới nếu chưa có trong danh sách.">
           <AutoComplete options={options} showSearch={{ filterOption: (input, o) => String((o as { value?: string })?.value ?? "").toLocaleLowerCase("vi").includes(input.toLocaleLowerCase("vi")) }} />

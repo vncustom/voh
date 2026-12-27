@@ -4,7 +4,7 @@ import type { AppEnv } from "../env";
 import { auditStmt, authRequired, csrf, nowIso, requireRole } from "../middleware";
 import { parseMachineCode } from "../lib/device";
 
-export const MAX_DEVICES = 2;
+export const MAX_DEVICES = 3;
 
 export const devices = new Hono<AppEnv>();
 devices.use("*", csrf, authRequired(), requireRole("mod"));

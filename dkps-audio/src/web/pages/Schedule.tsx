@@ -16,6 +16,7 @@ import { RESULT } from "./Review";
 import { ScriptViewer } from "../ScriptViewer";
 import { WaveformPlayer } from "../waveform";
 import FrameSchedule from "./FrameSchedule";
+import { COLOR, StatusLegend } from "../statusStyle";
 
 interface Ev {
   id: string; title: string; programName: string; channelCode: string; channelName: string; status: string; creatorName: string;
@@ -31,15 +32,6 @@ interface Detail {
   etereAssetId: string; etereTitle: string;
 }
 
-const COLOR: Record<string, { bg: string; border: string; text: string }> = {
-  nhap: { bg: "#f0f0f0", border: "#bfbfbf", text: "#434343" },
-  cho_duyet_nd: { bg: "#e6f4ff", border: "#1677ff", text: "#003a8c" },
-  da_duyet_nd: { bg: "#e6fffb", border: "#13c2c2", text: "#00474f" },
-  cho_duyet_ps: { bg: "#fff1e0", border: "#fa8c16", text: "#873800" },
-  dat_chuan: { bg: "#f9f0ff", border: "#722ed1", text: "#22075e" },
-  hoan_thanh: { bg: "#e6f7e1", border: "#52c41a", text: "#135200" },
-  tra_lai: { bg: "#fff1f0", border: "#f5222d", text: "#820014" },
-};
 const VIEWS = ["timeGridWeek", "timeGridDay", "listWeek"];
 const hm = (s: string) => s.slice(11, 16);
 
@@ -69,8 +61,10 @@ export default function Schedule() {
         <FrameSchedule
           channelCode={sp.get("channel") ?? ""} onChannel={(code) => update({ channel: code })} view={view} date={sp.get("date") ?? undefined}
           onView={(v, date) => (sp.get("view") !== v || sp.get("date") !== date) && update({ view: v, date })}
+          onOpenForm={(id) => update({ form: id })}
         />
       )}
+      <DetailDrawer id={sp.get("form")} onClose={() => update({ form: null })} />
     </>
   );
 }
@@ -81,7 +75,6 @@ function LiveSchedule() {
   const cal = useRef<FullCalendar>(null);
   const channel = sp.get("channel") ?? "all";
   const view = VIEWS.includes(sp.get("view") ?? "") ? sp.get("view")! : "timeGridWeek";
-  const open = sp.get("form");
   const chRef = useRef(channel);
   chRef.current = channel;
   const cur = useRef({ view: sp.get("view"), date: sp.get("date") });
@@ -136,13 +129,7 @@ function LiveSchedule() {
           <Button key={c.id} type={channel === c.code ? "primary" : "default"} shape="round" onClick={() => update({ channel: c.code })}>{c.name}</Button>
         ))}
       </Space>
-      <div style={{ marginBottom: 8, display: "flex", gap: 14, flexWrap: "wrap", fontSize: 12 }}>
-        <b>Chú thích màu:</b>
-        {Object.entries(COLOR).map(([k, c]) => (
-          <span key={k}><span style={{ display: "inline-block", width: 12, height: 12, background: c.bg, border: `2px solid ${c.border}`, borderRadius: 2, verticalAlign: "-2px", marginRight: 4 }} />{STATUS[k].label}</span>
-        ))}
-        <span><span style={{ display: "inline-block", width: 12, height: 12, border: "2px dashed #8c8c8c", borderRadius: 2, verticalAlign: "-2px", marginRight: 4 }} />Chưa có mp3 (tạm 30 phút)</span>
-      </div>
+      <StatusLegend />
       <FullCalendar
         ref={cal}
         plugins={[timeGridPlugin, listPlugin, interactionPlugin]}
@@ -181,7 +168,6 @@ function LiveSchedule() {
         }}
         noEventsContent="Không có chương trình nào"
       />
-      <DetailDrawer id={open} onClose={() => update({ form: null })} />
     </>
   );
 }

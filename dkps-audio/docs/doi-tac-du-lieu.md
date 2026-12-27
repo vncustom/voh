@@ -7,6 +7,7 @@ Tài liệu này liệt kê **toàn bộ** trường mà app của đối tác �
 | Lời gọi | Việc |
 |---|---|
 | `GET /api/partner/v1/forms` | danh sách phiếu (mỗi phiếu đủ mọi trường bên dưới) |
+| `GET /api/partner/v1/forms/new` | phiếu vừa gửi duyệt nội dung kể từ lần hỏi trước ([cách dùng](doi-tac-api.md#44-phiếu-mới-gửi-duyệt-get-formsnew)) |
 | `GET /api/partner/v1/forms/{id}` | một phiếu |
 | `PATCH /api/partner/v1/forms/{id}/etere` | ghi 2 trường Etere |
 

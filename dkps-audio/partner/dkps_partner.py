@@ -11,6 +11,7 @@ Dùng từ dòng lệnh:
     python dkps_partner.py code           # in mã máy để gửi cho quản trị
     python dkps_partner.py list --missing
     python dkps_partner.py get A12
+    python dkps_partner.py watch          # chờ phiếu mới gửi duyệt nội dung (Ctrl+C để dừng)
     python dkps_partner.py set A12 --asset-id ET-000123 --title "Ban tin 6h"
     python dkps_partner.py sync           # chạy thử, chưa ghi
     python dkps_partner.py sync --write   # ghi thật (sau khi đã viết lookup_etere)
@@ -198,6 +199,20 @@ class DkpsClient:
                 return result
             page += 1
 
+    def new_forms(self, after=None):
+        """Phiếu vừa gửi duyệt nội dung kể từ cursor `after`. Trả về (danh sách phiếu, cursor mới).
+
+        after=None (lần đầu): các phiếu đang chờ duyệt nội dung. Hãy lưu cursor ra file sau khi đã
+        xử lý xong danh sách, để tắt app mở lại không sót phiếu nào.
+        """
+        result = []
+        while True:
+            r = self._request("GET", "/forms/new", {"after": after})
+            result += r["forms"]
+            after = r["cursor"]
+            if not r["hasMore"]:
+                return result, after
+
     def form(self, form_id):
         return self._request("GET", f"/forms/{urllib.parse.quote(form_id)}")["form"]
 
@@ -235,6 +250,22 @@ def sync(client, write):
         print(f"  {form['id']}  {'đã ghi' if write else 'sẽ ghi (chạy thử)'}: {asset_id} | {title}")
 
 
+def watch(client, every):
+    """Hỏi liên tục và in phiếu mới. App thật: thay print bằng việc cần làm và lưu cursor ra file."""
+    cursor = None
+    print(f"Đang chờ phiếu mới, hỏi mỗi {every} giây. Ctrl+C để dừng.", flush=True)
+    while True:
+        try:
+            forms, cursor = client.new_forms(cursor)
+            for f in forms:
+                print(f"{f['id']:<6} {f['airStart'] or '':<19} {f['channelCode']:<6} {f['programName']} | {f['title']}", flush=True)
+        except DkpsError as e:
+            if e.status == 401:  # chưa đăng ký hoặc sai giờ máy: hỏi tiếp cũng vô ích
+                raise
+            print(f"Lỗi, sẽ thử lại: {e}", file=sys.stderr, flush=True)
+        time.sleep(every)
+
+
 def main():
     # Windows console mặc định không in được tiếng Việt
     for stream in (sys.stdout, sys.stderr):
@@ -263,6 +294,8 @@ def main():
     p.add_argument("--json", action="store_true", help="in đầy đủ dạng JSON")
     p = sub.add_parser("get", help="xem một phiếu")
     p.add_argument("form_id")
+    p = sub.add_parser("watch", help="chờ phiếu mới gửi duyệt nội dung")
+    p.add_argument("--every", type=int, default=20, help="số giây giữa 2 lần hỏi (tối thiểu 10)")
     p = sub.add_parser("set", help="ghi mã Etere cho một phiếu")
     p.add_argument("form_id")
     p.add_argument("--asset-id")
@@ -285,6 +318,9 @@ def main():
                 for f in forms:
                     print(f"{f['id']:<6} {f['airStart'] or '':<19} {f['channelCode']:<6} {f['etereAssetId'] or '-':<14} {f['title']}")
                 print(f"Tổng: {len(forms)} phiếu")
+        elif args.cmd == "watch":
+            with contextlib.suppress(KeyboardInterrupt):
+                watch(client, max(args.every, 10))
         elif args.cmd == "get":
             print(json.dumps(client.form(args.form_id), ensure_ascii=False, indent=2))
         elif args.cmd == "set":

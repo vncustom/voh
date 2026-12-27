@@ -8,7 +8,7 @@ App của bạn (giao diện tùy bạn) **đọc được** mọi trường c�
 
 1. [Tạo khóa của máy](#1-khóa-của-máy-và-mã-máy) và có một nút hiện **mã máy** để gửi quản trị đăng ký. Làm một lần cho mỗi máy.
 2. [Ký mỗi lời gọi](#2-ký-mỗi-lời-gọi) bằng khóa đó.
-3. [Gọi API](#4-các-lời-gọi): lấy danh sách phiếu, xem một phiếu, ghi mã Etere.
+3. [Gọi API](#4-các-lời-gọi): lấy danh sách phiếu, [nhận phiếu mới](#44-phiếu-mới-gửi-duyệt-get-formsnew), xem một phiếu, ghi mã Etere.
 4. [Xử lý lỗi](#5-mã-lỗi) và [tự kiểm tra](#6-kiểm-tra-trước-khi-dùng-thật) trước khi dùng thật.
 
 Không có API key, tài khoản hay mật khẩu. Chỉ **máy đã đăng ký** mới gọi được, tối đa **3 máy**.
@@ -292,6 +292,40 @@ Khi lật trang với `missing=1`: phiếu vừa ghi mã sẽ rời danh sách l
 { "ok": true, "changed": true, "id": "A12", "etereAssetId": "ET-000123", "etereTitle": "Ban tin 6h" }
 ```
 
+### 4.4 Phiếu mới gửi duyệt: `GET /forms/new`
+
+Dùng để app biết **ngay** khi biên tập gửi duyệt nội dung: hỏi lặp lại, mỗi lần chỉ nhận phiếu mới kể từ lần hỏi trước.
+
+| Tham số | Ý nghĩa |
+|---|---|
+| `after` | `cursor` nhận được ở lần gọi trước. Bỏ trống ở lần đầu. |
+
+```json
+{ "forms": [ { "id": "A20", "status": "cho_duyet_nd", "...": "..." } ], "cursor": 1532, "hasMore": false }
+```
+
+Mỗi phiếu có đủ các trường như `GET /forms`.
+
+1. **Lần đầu** (không có `after`): nhận mọi phiếu đang chờ duyệt nội dung và một `cursor`.
+2. **Các lần sau:** `GET /forms/new?after=1532`. Không có gì mới thì `forms` rỗng.
+3. Xử lý xong danh sách rồi mới **lưu `cursor` mới ra file**. Lần sau (kể cả sau khi tắt máy) gửi đúng số đó thì không sót phiếu.
+4. `hasMore` = `true` thì gọi tiếp ngay với `cursor` vừa nhận (mỗi lần tối đa 100 lượt gửi).
+
+Lưu ý:
+
+- Phiếu bị trả lại rồi **gửi lại** duyệt nội dung sẽ xuất hiện lần nữa (`round` lớn hơn 1): hãy cập nhật theo `id`, đừng tạo trùng.
+- Phiếu có thể đã được duyệt trước khi app kịp hỏi: xem `status` hiện tại. Phiếu đã hủy không trả về.
+- Chỉ báo lần gửi **duyệt nội dung**, không báo lần gửi duyệt phát sóng.
+- `cursor` chỉ là mốc đọc: không tính toán gì trên nó, chỉ lưu và gửi lại.
+- Nhớ mã hóa đúng chuỗi ký: đường dẫn kèm query, ví dụ `/api/partner/v1/forms/new?after=1532`.
+- Hỏi mỗi **15-30 giây** là đủ nhanh. Không hỏi dày hơn 10 giây một lần.
+
+Thử bằng app mẫu (cần máy đã đăng ký):
+
+```powershell
+python dkps_partner.py watch
+```
+
 ## 5. Mã lỗi
 
 Lỗi trả về dạng `{ "error": "mô tả" }`.
@@ -307,7 +341,7 @@ Lỗi trả về dạng `{ "error": "mô tả" }`.
 | 404 | không có phiếu, hoặc phiếu còn nháp / đã hủy | bỏ qua phiếu đó |
 | 500, 502, 504 | lỗi tạm thời | thử lại sau, giãn dần thời gian |
 
-Đừng gọi dồn dập: hệ thống chạy gói có giới hạn số lời gọi mỗi ngày. Chu kỳ 1 phút là đủ.
+Đừng gọi dồn dập: hệ thống chạy gói có giới hạn số lời gọi mỗi ngày. Lấy danh sách thì 5 phút một lần là đủ; riêng `GET /forms/new` thì 15-30 giây.
 
 ## 6. Kiểm tra trước khi dùng thật
 

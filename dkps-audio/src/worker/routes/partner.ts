@@ -143,6 +143,50 @@ partner.get("/forms", async (c) => {
   return c.json({ forms: await withDetails(c.env.DB, rows.results as unknown as FormRow[]), total: (total.results[0] as { n: number }).n, page, pageSize });
 });
 
+const NEW_LIMIT = 100;
+
+// GET /forms/new?after=<cursor>: phiếu vừa được gửi duyệt nội dung (kể cả gửi lại), để app đối tác hỏi liên tục.
+// cursor là số thứ tự trong nhật ký (tăng dần, không phụ thuộc đồng hồ). Không gửi after = lần đầu:
+// trả các phiếu đang chờ duyệt nội dung. after lớn hơn nhật ký hiện có (dữ liệu đã bị dọn) cũng vậy.
+partner.get("/forms/new", async (c) => {
+  const raw = (c.req.query("after") ?? "").trim();
+  if (raw && !/^\d{1,15}$/.test(raw)) return c.json({ error: "after phải là số (cursor của lần gọi trước)" }, 400);
+  const after = raw ? Number(raw) : null;
+  const db = c.env.DB;
+  // cùng một batch: nhật ký và danh sách phải cùng một thời điểm, không sót phiếu gửi xen giữa
+  const [max, events, pending] = await db.batch([
+    db.prepare("SELECT COALESCE(MAX(id), 0) AS n FROM audit_log"),
+    db.prepare(
+      `SELECT id, entity_id FROM audit_log
+        WHERE id > ? AND action = 'form_submit' AND detail_json LIKE '%"step":"noi_dung"%' ORDER BY id LIMIT ?`,
+    ).bind(after ?? Number.MAX_SAFE_INTEGER, NEW_LIMIT + 1),
+    db.prepare(`${FORM_SELECT} WHERE f.status = 'cho_duyet_nd' AND ?1 ORDER BY f.submitted_at, f.seq LIMIT 500`).bind(after === null ? 1 : 0),
+  ]);
+  const last = (max.results[0] as { n: number }).n;
+
+  if (after === null || after > last) {
+    const rows = after === null
+      ? (pending.results as unknown as FormRow[])
+      : (await db.prepare(`${FORM_SELECT} WHERE f.status = 'cho_duyet_nd' ORDER BY f.submitted_at, f.seq LIMIT 500`).all<FormRow>()).results;
+    return c.json({ forms: await withDetails(db, rows), cursor: last, hasMore: false });
+  }
+
+  const found = events.results as { id: number; entity_id: string }[];
+  const hasMore = found.length > NEW_LIMIT;
+  const page = found.slice(0, NEW_LIMIT);
+  // một phiếu bị trả lại rồi gửi lại giữa 2 lần hỏi chỉ trả một lần
+  const seqs = [...new Set(page.map((e) => parseFormId(e.entity_id)).filter((s): s is number => s !== null))];
+  let rows: FormRow[] = [];
+  if (seqs.length) {
+    const { results } = await db
+      .prepare(`${FORM_SELECT} WHERE f.seq IN (SELECT value FROM json_each(?)) AND f.status IN ('${STATUSES.join("','")}')`)
+      .bind(JSON.stringify(seqs))
+      .all<FormRow>();
+    rows = seqs.flatMap((s) => results.filter((r) => r.seq === s));
+  }
+  return c.json({ forms: await withDetails(db, rows), cursor: hasMore ? page[page.length - 1].id : last, hasMore });
+});
+
 partner.get("/forms/:id", async (c) => {
   const r = await loadRow(c);
   return r ? c.json({ form: (await withDetails(c.env.DB, [r]))[0] }) : c.json({ error: "Không tìm thấy phiếu" }, 404);

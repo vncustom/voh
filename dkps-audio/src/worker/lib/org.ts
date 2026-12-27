@@ -9,9 +9,8 @@ const norm = (s: string) => s.normalize("NFC").trim().toLowerCase();
 
 export const isLeaderTitle = (dsVaiTro: string) => LEADER_TITLES.includes(norm(dsVaiTro));
 
-/** Giá trị ds_ban của Ban Chương trình: được sửa khung phát sóng tham khảo. */
-const PROGRAM_UNITS = ["ban ct", "ban chương trình"];
-export const canEditFrame = (u: { roles: string[]; dsBan: string }) => u.roles.includes("admin") || PROGRAM_UNITS.includes(norm(u.dsBan));
+/** Sửa khung phát sóng tham khảo: admin, hoặc người được gán vai trò. */
+export const canEditFrame = (u: { roles: string[] }) => u.roles.includes("admin") || u.roles.includes("sua_khung");
 
 /** Các bước một người (không phải admin/mod) được duyệt. */
 export function reviewSlotsFor(dsBan: string, dsVaiTro: string, assignedLeader: boolean, checkCount: number, approveCount: number): Slot[] {

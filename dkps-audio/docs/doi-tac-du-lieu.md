@@ -32,7 +32,7 @@ Ngoài ra mỗi lời gọi cập nhật `partner_devices.last_seen_at` và `las
 
 Chỉ các phiếu **đã gửi duyệt** (xem [trạng thái](#31-trạng-thái-phiếu-status)). Phiếu *Nháp* và *Đã hủy* không đọc được.
 
-### 2.1 Phiếu: bảng `asset_forms` (đủ 22 cột)
+### 2.1 Phiếu: bảng `asset_forms` (đủ 23 cột)
 
 | Trường JSON | Bảng.cột | Kiểu | Ý nghĩa |
 |---|---|---|---|
@@ -46,11 +46,12 @@ Chỉ các phiếu **đã gửi duyệt** (xem [trạng thái](#31-trạng-thái
 | `title` | `asset_forms.title` | chuỗi | tiêu đề |
 | `sapo` | `asset_forms.sapo` | chuỗi | giới thiệu ngắn |
 | `radioNo` | `asset_forms.radio_no` | chuỗi | số radio (có thể rỗng) |
+| `radioType` | `asset_forms.radio_type` | chuỗi | thể loại radio: `thong_thuong` (Thông thường) hoặc `truc_tiep` (Trực tiếp, không có mp3) |
 | `airDate` | `asset_forms.air_date` | `YYYY-MM-DD` | ngày phát, giờ Việt Nam |
 | `airTime` | `asset_forms.air_time` | `HH:MM` | giờ bắt đầu, giờ Việt Nam |
 | `airStart` | `asset_forms.air_start` | `YYYY-MM-DD HH:MM:SS` | bắt đầu phát, giờ Việt Nam |
-| `airEnd` | `asset_forms.air_end` | `YYYY-MM-DD HH:MM:SS` hoặc `null` | kết thúc (= bắt đầu + thời lượng); `null` khi chưa có mp3 |
-| `durationSec` | `asset_forms.duration_sec` | số hoặc `null` | thời lượng mp3, tính bằng giây |
+| `airEnd` | `asset_forms.air_end` | `YYYY-MM-DD HH:MM:SS` hoặc `null` | kết thúc (= bắt đầu + thời lượng); `null` khi chưa biết thời lượng |
+| `durationSec` | `asset_forms.duration_sec` | số hoặc `null` | thời lượng tính bằng giây: theo file mp3, phiếu trực tiếp thì theo giờ kết thúc đã đăng ký |
 | `createdBy` | `asset_forms.created_by` | chuỗi | tên đăng nhập người tạo |
 | `createdAt` | `asset_forms.created_at` | giờ UTC | lúc tạo phiếu |
 | `submittedAt` | `asset_forms.submitted_at` | giờ UTC | lần gửi duyệt gần nhất |
@@ -64,6 +65,7 @@ Chỉ các phiếu **đã gửi duyệt** (xem [trạng thái](#31-trạng-thái
 | Trường JSON | Bảng.cột | Ý nghĩa |
 |---|---|---|
 | `statusLabel` | (hệ thống đổi từ `status`) | tên trạng thái tiếng Việt |
+| `radioTypeLabel` | (hệ thống đổi từ `radio_type`) | `Thông thường` hoặc `Trực tiếp` |
 | `channelCode` | `channels.code` | `FM999`, `FM956`, `FM877`, `FM925`, `AM610` |
 | `channelName` | `channels.name` | ví dụ `FM 99.9 MHz` |
 | `programName` | `programs.name` | tên chương trình |
@@ -112,7 +114,7 @@ Gồm mọi lần duyệt của phiếu, xếp theo `round` rồi theo thứ t�
 | `status` | `statusLabel` | Ý nghĩa |
 |---|---|---|
 | `cho_duyet_nd` | Chờ duyệt nội dung | đã gửi kịch bản, chờ Ban phụ trách |
-| `da_duyet_nd` | Đã duyệt nội dung | chờ biên tập gửi mp3 |
+| `da_duyet_nd` | Đã duyệt nội dung | chờ biên tập gửi duyệt phát sóng (phiếu thông thường: kèm mp3) |
 | `cho_duyet_ps` | Chờ duyệt phát sóng | chờ kiểm tra phát sóng |
 | `dat_chuan` | Đạt chuẩn phát sóng | đã kiểm tra, chờ duyệt phát sóng |
 | `hoan_thanh` | Hoàn thành | đã duyệt xong |
@@ -156,6 +158,8 @@ Gồm mọi lần duyệt của phiếu, xếp theo `round` rồi theo thứ t�
     "title": "Tư vấn pháp luật",
     "sapo": "Giới thiệu ngắn…",
     "radioNo": "",
+    "radioType": "thong_thuong",
+    "radioTypeLabel": "Thông thường",
     "airDate": "2027-01-05",
     "airTime": "08:00",
     "airStart": "2027-01-05 08:00:00",
@@ -201,4 +205,5 @@ Gồm mọi lần duyệt của phiếu, xếp theo `round` rồi theo thứ t�
 - App nên **bỏ qua trường lạ**: hệ thống có thể thêm trường mới, nhưng không đổi tên trường đã có.
 - Chuỗi là UTF-8, có dấu tiếng Việt.
 - `air*` là giờ Việt Nam; các trường `...At` là giờ UTC (ISO 8601).
+- Phiếu `radioType` = `truc_tiep` không cần file mp3: đừng chờ `tapeMd5`, và bỏ qua file mp3 nếu có (upload trước khi đổi sang trực tiếp).
 - Trường chưa có giá trị là chuỗi rỗng `""` hoặc `null` như ghi ở trên.

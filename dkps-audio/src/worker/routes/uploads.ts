@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { UPLOAD_ROLES, type AppEnv } from "../env";
 import { DropboxError, dropbox, getUploadToken } from "../storage/dropbox";
 import { auditStmt, authRequired, csrf, nowIso, requireRole } from "../middleware";
-import { FORM_SELECT, canView, editScope, computeAir, dayFolder, isReviewer, findConflicts, parseFormId, safeFileName, suffixedName, type FormRow } from "../lib/forms";
+import { FORM_SELECT, canView, editScope, computeAir, isLive, dayFolder, isReviewer, findConflicts, parseFormId, safeFileName, suffixedName, type FormRow } from "../lib/forms";
 
 // ---- Upload theo khúc (resumable): trình duyệt gửi THẲNG lên Dropbox upload session -----------------
 // Worker chỉ mở phiên, cấp token ghi tạm và chốt file; dữ liệu file không đi qua Worker.
@@ -20,7 +20,7 @@ const canUpload = (u: AppEnv["Variables"]["user"], f: FormRow, kind: "script" | 
 };
 const EDITABLE_SQL = {
   script: "(status = 'nhap' OR (status = 'tra_lai' AND content_approved = 0))",
-  tape: "status IN ('nhap','tra_lai','da_duyet_nd')",
+  tape: "status IN ('nhap','tra_lai','da_duyet_nd') AND radio_type <> 'truc_tiep'",
 } as const;
 
 interface SessionRow {
@@ -57,6 +57,7 @@ uploads.post("/start", async (c) => {
   const f = await c.env.DB.prepare(`${FORM_SELECT} WHERE f.seq = ?`).bind(seq).first<FormRow>();
   if (!f) return c.json({ error: "Không tìm thấy phiếu" }, 404);
   if (!canUpload(me, f, kind)) return c.json({ error: "Phiếu đã gửi duyệt hoặc bạn không có quyền upload" }, 403);
+  if (kind === "tape" && isLive(f)) return c.json({ error: "Phiếu trực tiếp không upload mp3" }, 409);
   if (!f.channel_code) return c.json({ error: "Chọn kênh sóng và lưu phiếu trước khi upload file" }, 400);
 
   // mỗi phiếu/loại file chỉ một phiên đang chạy: dọn phiên cũ
@@ -139,6 +140,7 @@ uploads.post("/:uploadId/finish", async (c) => {
 
   const f = await c.env.DB.prepare(`${FORM_SELECT} WHERE f.seq = ?`).bind(s.asset_seq).first<FormRow>();
   if (!f || !canUpload(me, f, s.kind)) return c.json({ error: "Phiếu đã gửi duyệt hoặc bạn không có quyền" }, 403);
+  if (s.kind === "tape" && isLive(f)) return c.json({ error: "Phiếu trực tiếp không upload mp3" }, 409);
   if (!f.channel_code) return c.json({ error: "Chọn kênh sóng và lưu phiếu trước khi upload file" }, 400);
 
   const last = await c.env.DB.prepare("SELECT COALESCE(MAX(version), 0) AS v FROM asset_files WHERE asset_seq = ? AND kind = ?")

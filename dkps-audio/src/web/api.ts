@@ -45,13 +45,14 @@ export interface Me {
   approveChannels: number[];
 }
 
-export type Role = "admin" | "bien_tap_audio" | "ban_phu_trach" | "mod";
+export type Role = "admin" | "bien_tap_audio" | "ban_phu_trach" | "mod" | "sua_khung";
 
 // Kiểm tra / Duyệt phát sóng không nằm ở đây: gán theo từng kênh
 export const ROLE_LABEL: Record<Role, string> = {
   bien_tap_audio: "Biên tập",
   ban_phu_trach: "Duyệt nội dung",
   mod: "MOD",
+  sua_khung: "Sửa khung",
   admin: "Quản trị",
 };
 export const UPLOAD_ROLES: Role[] = ["bien_tap_audio", "mod"];
@@ -69,3 +70,5 @@ export const SLOT_LABEL: Record<string, string> = {
   bt_kiem_duyet: "Biên tập kiểm duyệt",
   phat_song: "Kiểm duyệt phát sóng",
 };
+
+export const RADIO_TYPE: Record<string, string> = { thong_thuong: "Thông thường", truc_tiep: "Trực tiếp" };

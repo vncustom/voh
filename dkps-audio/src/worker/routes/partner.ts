@@ -5,7 +5,7 @@ import { Hono, type Context } from "hono";
 import type { AppEnv } from "../env";
 import { auditStmt, nowIso } from "../middleware";
 import { verifyRequest } from "../lib/device";
-import { FORM_FROM, FORM_SELECT, STATUS_LABEL, isValidDate, parseFormId, type FormRow } from "../lib/forms";
+import { FORM_FROM, FORM_SELECT, RADIO_TYPE_LABEL, STATUS_LABEL, isValidDate, parseFormId, type FormRow } from "../lib/forms";
 
 export const partner = new Hono<AppEnv>();
 const ACTOR = "partner";
@@ -66,6 +66,8 @@ const dto = (r: FormRow, files: FileRow[], reviews: ReviewRow[]) => {
     title: r.title,
     sapo: r.sapo,
     radioNo: r.radio_no,
+    radioType: r.radio_type,
+    radioTypeLabel: RADIO_TYPE_LABEL[r.radio_type] ?? r.radio_type,
     airDate: r.air_date,
     airTime: r.air_time,
     airStart: r.air_start,

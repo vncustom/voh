@@ -35,7 +35,7 @@ export async function backupToDropbox(env: Env): Promise<BackupResult> {
       program_channels: await q("SELECT program_id, channel_id FROM program_channels"),
       frame_slots: await q("SELECT * FROM frame_slots"),
       asset_forms: await q(
-        `SELECT seq, asset_form_id, channel_id, program_id, title, sapo, air_date, air_time, radio_no, duration_sec, air_start, air_end, status, content_approved, round,
+        `SELECT seq, asset_form_id, channel_id, program_id, title, sapo, air_date, air_time, radio_no, radio_type, duration_sec, air_start, air_end, status, content_approved, round,
                 etere_asset_id, etere_title, created_by, created_at, updated_by, updated_at, submitted_at FROM asset_forms`,
       ),
       asset_files: await q(

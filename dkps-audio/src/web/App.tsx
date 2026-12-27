@@ -17,6 +17,7 @@ import Catalog from "./pages/Catalog";
 import Audit from "./pages/Audit";
 import Devices from "./pages/Devices";
 const Schedule = lazy(() => import("./pages/Schedule"));
+const FrameEdit = lazy(() => import("./pages/FrameEdit"));
 import Spike from "./Spike";
 import { UPLOAD_ROLES, type Role } from "./api";
 import { useSearchParams } from "react-router-dom";
@@ -51,6 +52,7 @@ function Gate() {
         <Route path="review" element={<Guard review><Review /></Guard>} />
         <Route path="review/:id" element={<Guard review roles={["mod"]}><ReviewDetail /></Guard>} />
         <Route path="schedule" element={<Suspense fallback={<Spin />}><Schedule /></Suspense>} />
+        <Route path="frame-edit" element={<Guard roles={["sua_khung"]}><Suspense fallback={<Spin />}><FrameEdit /></Suspense></Guard>} />
         <Route path="forms" element={<Guard review roles={["mod"]}><AllForms /></Guard>} />
         <Route path="devices" element={<Guard roles={["mod"]}><Devices /></Guard>} />
         <Route path="storage" element={<Guard roles={[]}><Storage /></Guard>} />

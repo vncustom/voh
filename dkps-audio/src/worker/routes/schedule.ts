@@ -41,6 +41,8 @@ schedule.get("/", async (c) => {
       channelCode: r.channel_code ?? "",
       channelName: r.channel_name ?? "",
       status: r.status,
+      radioType: r.radio_type,
+      etereAssetId: r.etere_asset_id,
       creatorName: r.creator_name || r.created_by,
       start: r.air_start!.replace(" ", "T"),
       end: (r.air_end ?? addSeconds(r.air_start!, DEFAULT_MINUTES * 60)).replace(" ", "T"),

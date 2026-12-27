@@ -15,13 +15,16 @@ import { STATUS } from "../upload";
 
 interface Meta { channels: { id: number; code: string; name: string }[]; programs: { id: number; name: string; channelIds: number[] }[] }
 /** Phiếu thật trên lịch phát sóng (rút gọn). */
-interface Booked { id: string; programId: number | null; status: string; title: string; start: string; end: string; estimated: boolean }
-/** Khung đang sửa; id = undefined là thêm mới. `forms`: phiếu đang nằm trong khung ở ngày được bấm. */
-interface Draft { id?: number; weekday: number; start: string; end: string; programName: string; programId?: number; forms?: Booked[] }
+interface Booked { id: string; programId: number | null; status: string; title: string; start: string; end: string; estimated: boolean; etereAssetId: string; radioType: string }
+/** Khung đang sửa; id = undefined là thêm mới. */
+interface Draft { id?: number; weekday: number; start: string; end: string; programName: string; programId?: number }
 
 // Một khung có nhiều phiếu: lấy màu của phiếu đi xa nhất trong quy trình.
 const RANK = ["nhap", "tra_lai", "cho_duyet_nd", "da_duyet_nd", "cho_duyet_ps", "dat_chuan", "hoan_thanh"];
 const EMPTY = { bg: "#ffffff", border: "#c9d1d9", text: "#262626" };
+
+const assetId = (f: Booked) => f.etereAssetId || "—";
+const minutesOf = (s: string) => Number(s.slice(0, 2)) * 60 + Number(s.slice(3, 5));
 
 const toTime = (s: string) => dayjs().hour(Number(s.slice(0, 2)) % 24).minute(Number(s.slice(3, 5))).second(0);
 
@@ -32,16 +35,18 @@ const TOOLBAR = { left: "prev,next today", center: "title", right: "timeGridWeek
 const BUTTONS = { today: "Hôm nay", week: "Tuần", day: "Ngày", list: "Lịch biểu" };
 const TIME = { hour: "2-digit", minute: "2-digit", hour12: false } as const;
 
-export default function FrameSchedule({ channelCode, onChannel, view, date, onView, onOpenForm }: {
-  channelCode: string; onChannel: (code: string) => void; view: string; date?: string; onView: (view: string, date: string) => void;
-  onOpenForm: (id: string) => void;
+// edit = false: tab tham khảo ở trang Lịch (chỉ xem, tô màu theo phiếu). edit = true: trang sửa khung.
+export default function FrameSchedule({ edit = false, channelCode, onChannel, view, date, onView, onOpenForm }: {
+  edit?: boolean; channelCode: string; onChannel: (code: string) => void; view: string; date?: string; onView: (view: string, date: string) => void;
+  onOpenForm?: (id: string) => void;
 }) {
   const [draft, setDraft] = useState<Draft | null>(null);
+  const [picked, setPicked] = useState<Booked[] | null>(null); // khung có nhiều phiếu: chọn phiếu để xem
   const meta = useQuery({ queryKey: ["meta"], queryFn: () => api<Meta>("/api/forms/meta"), staleTime: 300_000 });
   const channel = meta.data?.channels.find((c) => c.code === channelCode) ?? meta.data?.channels[0];
   const q = useQuery({ ...frameQuery(channel?.id ?? 0), enabled: !!channel });
   const slots = q.data?.slots;
-  const canEdit = q.data?.canEdit ?? false;
+  const canEdit = edit && (q.data?.canEdit ?? false);
 
   // phiếu đã đăng ký trong khoảng ngày đang xem, để tô màu khung theo trạng thái
   // chuỗi "ngàyđầu,ngàycuối": datesSet được gọi lại sau mỗi lần vẽ, giá trị không đổi thì React không vẽ tiếp
@@ -49,7 +54,7 @@ export default function FrameSchedule({ channelCode, onChannel, view, date, onVi
   const [from, to] = range.split(",");
   const booked = useQuery({
     queryKey: ["frame-forms", channel?.code, range],
-    enabled: !!channel && !!range,
+    enabled: !edit && !!channel && !!range,
     queryFn: () => api<{ events: Booked[] }>(`/api/schedule?channel=${encodeURIComponent(channel!.code)}&start=${from}&end=${to}`),
     refetchInterval: 60_000,
   });
@@ -83,10 +88,10 @@ export default function FrameSchedule({ channelCode, onChannel, view, date, onVi
     [slots, forms],
   );
 
-  // Ban Chương trình: mở cửa sổ sửa khung (kèm danh sách phiếu). Người khác: mở chi tiết phiếu trong khung.
   const open = (s: FrameSlot, mine: Booked[]) => {
-    if (canEdit) setDraft({ id: s.id, weekday: s.weekday, start: s.start, end: s.end, programName: s.programName, programId: s.programId, forms: mine });
-    else if (mine[0]) onOpenForm(mine[0].id);
+    if (canEdit) setDraft({ id: s.id, weekday: s.weekday, start: s.start, end: s.end, programName: s.programName, programId: s.programId });
+    else if (mine.length > 1) setPicked(mine);
+    else if (mine[0]) onOpenForm?.(mine[0].id);
   };
 
   return (
@@ -105,11 +110,12 @@ export default function FrameSchedule({ channelCode, onChannel, view, date, onVi
       </Space>
       <div style={{ marginBottom: 8 }}>
         <Typography.Text type="secondary">
-          Khung tham khảo lặp lại hằng tuần; màu cho biết tình trạng phiếu của chương trình trong ngày đang xem, bấm vào khung có màu để xem phiếu.
-          {canEdit && " Bấm vào khung để sửa, hoặc kéo chọn vùng trống để thêm."}
+          {edit
+            ? "Khung lặp lại hằng tuần: sửa ở một ngày là áp dụng cho mọi tuần. Bấm vào khung để sửa hoặc xóa, kéo chọn vùng trống để thêm."
+            : "Khung tham khảo lặp lại hằng tuần; màu cho biết tình trạng phiếu của chương trình trong ngày đang xem, bấm vào khung có màu để xem phiếu."}
         </Typography.Text>
       </div>
-      <StatusLegend empty={EMPTY} />
+      {!edit && <StatusLegend empty={EMPTY} />}
       {q.error && <Alert type="error" showIcon title={(q.error as Error).message} />}
       {booked.error && <Alert type="error" showIcon title={(booked.error as Error).message} />}
       {slots && !slots.length && <Alert type="info" showIcon style={{ marginBottom: 8 }} title={`Kênh ${channel?.name} chưa có khung phát sóng tham khảo.`} />}
@@ -134,7 +140,7 @@ export default function FrameSchedule({ channelCode, onChannel, view, date, onVi
           slotLabelFormat={TIME}
           eventTimeFormat={TIME}
           eventMinHeight={8}
-          height="max(420px, calc(100vh - 400px))"
+          height={edit ? "max(420px, calc(100vh - 290px))" : "max(420px, calc(100vh - 400px))"}
           events={events}
           datesSet={(a) => {
             setRange(`${dayjs(a.view.activeStart).format("YYYY-MM-DD")},${dayjs(a.view.activeEnd).format("YYYY-MM-DD")}`);
@@ -152,28 +158,51 @@ export default function FrameSchedule({ channelCode, onChannel, view, date, onVi
             const s = i.event.extendedProps.slot as FrameSlot | undefined;
             if (!s) return;
             const mine = (i.event.extendedProps.forms ?? []) as Booked[];
-            i.el.title = [`${s.programName} (${s.start} – ${s.end})`, ...mine.map((f) => `${f.id} · ${STATUS[f.status]?.label} · ${f.title}`)].join("\n");
+            i.el.title = [`${s.programName} (${s.start} – ${s.end})`, ...mine.map((f) => `${f.id} · AssetForm ID: ${assetId(f)} · ${STATUS[f.status]?.label}${f.radioType === "truc_tiep" ? " · Trực tiếp" : ""} · ${f.title}`)].join("\n");
           }}
           eventContent={(a) => {
             const s = a.event.extendedProps.slot as FrameSlot | undefined;
             if (!s) return undefined; // khung nháp khi đang kéo chọn
-            if (a.view.type.startsWith("list")) return <>{s.programName}</>;
-            return <div className="fr"><b>{s.programName}</b></div>;
+            const mine = (a.event.extendedProps.forms ?? []) as Booked[]; // trang sửa khung không tải phiếu
+            const inline = mine.map((f) => ` · Mã phiếu ${f.id} · AssetForm ID: ${assetId(f)}`).join("");
+            if (a.view.type.startsWith("list")) return <>{s.programName}{inline}</>;
+            // khung dưới 30 phút thấp quá: ghi liền sau tên
+            if (minutesOf(s.end) - minutesOf(s.start) < 30) return <div className="fr"><b>{s.programName}</b>{inline}</div>;
+            return (
+              <div className="fr">
+                <b>{s.programName}</b>
+                {mine.length === 1 ? (
+                  <>
+                    <div>Mã phiếu {mine[0].id}</div>
+                    <div>AssetForm ID: {assetId(mine[0])}</div>
+                  </>
+                ) : mine.map((f) => <div key={f.id}>Mã phiếu {f.id} · ID: {assetId(f)}</div>)}
+              </div>
+            );
           }}
           noEventsContent="Chưa có khung phát sóng tham khảo"
         />
       </div>
       {draft && channel && (
-        <SlotModal key={`${draft.id ?? "new"}-${draft.weekday}-${draft.start}`} draft={draft} channel={channel} slots={slots ?? []} programs={meta.data?.programs ?? []} onClose={() => setDraft(null)}
-          onOpenForm={(id) => { setDraft(null); onOpenForm(id); }} />
+        <SlotModal key={`${draft.id ?? "new"}-${draft.weekday}-${draft.start}`} draft={draft} channel={channel} slots={slots ?? []} programs={meta.data?.programs ?? []} onClose={() => setDraft(null)} />
+      )}
+      {picked && (
+        <Modal open title="Phiếu trong khung này" footer={null} onCancel={() => setPicked(null)}>
+          {picked.map((f) => (
+            <div key={f.id} style={{ display: "flex", gap: 8, alignItems: "baseline", marginTop: 8 }}>
+              <Button size="small" onClick={() => { setPicked(null); onOpenForm?.(f.id); }}>Xem {f.id}</Button>
+              <Tag color={STATUS[f.status]?.color} style={{ margin: 0 }}>{STATUS[f.status]?.label}</Tag>
+              <span>{f.title}</span>
+            </div>
+          ))}
+        </Modal>
       )}
     </>
   );
 }
 
-function SlotModal({ draft, channel, slots, programs, onClose, onOpenForm }: {
+function SlotModal({ draft, channel, slots, programs, onClose }: {
   draft: Draft; channel: { id: number; name: string }; slots: FrameSlot[]; programs: Meta["programs"]; onClose: () => void;
-  onOpenForm: (id: string) => void;
 }) {
   const qc = useQueryClient();
   const [form] = Form.useForm<{ program: string; weekdays: number[]; start: Dayjs; end: Dayjs }>();
@@ -250,18 +279,6 @@ function SlotModal({ draft, channel, slots, programs, onClose, onOpenForm }: {
         </div>
       }
     >
-      {!!draft.forms?.length && (
-        <div style={{ marginBottom: 12 }}>
-          <Typography.Text strong>Phiếu trong khung này</Typography.Text>
-          {draft.forms.map((f) => (
-            <div key={f.id} style={{ display: "flex", gap: 8, alignItems: "baseline", marginTop: 4 }}>
-              <Button size="small" onClick={() => onOpenForm(f.id)}>Xem {f.id}</Button>
-              <Tag color={STATUS[f.status]?.color} style={{ margin: 0 }}>{STATUS[f.status]?.label}</Tag>
-              <span>{f.title}</span>
-            </div>
-          ))}
-        </div>
-      )}
       <Form form={form} layout="vertical" initialValues={{ program: draft.programName, weekdays: [draft.weekday], start: toTime(draft.start), end: toTime(draft.end) }}>
         <Form.Item name="program" label="Chương trình" rules={[{ required: true, whitespace: true, min: 2, message: "Chọn hoặc gõ tên chương trình" }]} extra="Gõ tên mới nếu chưa có trong danh sách.">
           <AutoComplete options={options} showSearch={{ filterOption: (input, o) => String((o as { value?: string })?.value ?? "").toLocaleLowerCase("vi").includes(input.toLocaleLowerCase("vi")) }} />

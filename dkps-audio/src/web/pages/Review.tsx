@@ -5,6 +5,7 @@ import { Alert, Table, Tabs, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import { SLOTS, SLOT_LABEL, api } from "../api";
 import { STATUS, fmtDuration } from "../upload";
+import { LiveTag } from "../statusStyle";
 
 export const RESULT: Record<string, { label: string; color: string }> = {
   chua: { label: "Chưa duyệt", color: "default" },
@@ -14,7 +15,7 @@ export const RESULT: Record<string, { label: string; color: string }> = {
 
 interface Row {
   id: string; channelName: string; programName: string; title: string; airDate: string | null; airTime: string | null;
-  durationSec: number | null; status: string; round: number; creatorName: string; submittedAt: string; slots: Record<string, string>;
+  durationSec: number | null; status: string; round: number; creatorName: string; submittedAt: string; slots: Record<string, string>; radioType: string;
 }
 
 function SlotTags({ slots }: { slots: Record<string, string> }) {
@@ -39,7 +40,7 @@ function List({ kind }: { kind: "queue" | "done" }) {
     { title: "Phát sóng", width: 150, render: (_, r) => (r.airDate ? `${r.airDate.split("-").reverse().join("/")} ${r.airTime ?? ""}` : "—") },
     { title: "Kênh", dataIndex: "channelName", width: 130 },
     { title: "Chương trình", dataIndex: "programName", ellipsis: true },
-    { title: "Tiêu đề", dataIndex: "title", ellipsis: true },
+    { title: "Tiêu đề", dataIndex: "title", ellipsis: true, render: (v: string, r) => <>{r.radioType === "truc_tiep" && <LiveTag />}{v}</> },
     { title: "Thời lượng", dataIndex: "durationSec", width: 90, render: (v: number | null) => fmtDuration(v) },
     { title: "Người tạo", dataIndex: "creatorName", width: 150, ellipsis: true },
     { title: "Gửi lúc", dataIndex: "submittedAt", width: 140, render: (v: string) => (v ? new Date(v).toLocaleString("vi-VN") : "—") },

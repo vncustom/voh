@@ -1,3 +1,4 @@
+import { Tag } from "antd";
 // Màu theo trạng thái phiếu — dùng chung cho lịch phát sóng và khung phát sóng tham khảo.
 import { STATUS } from "./upload";
 
@@ -26,3 +27,5 @@ export function StatusLegend({ empty }: { empty?: { bg: string; border: string }
     </div>
   );
 }
+
+export const LiveTag = () => <Tag color="volcano" style={{ marginInlineEnd: 6 }}>Trực tiếp</Tag>;

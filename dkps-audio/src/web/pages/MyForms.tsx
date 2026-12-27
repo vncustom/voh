@@ -5,10 +5,11 @@ import { Alert, Button, Result, Select, Space, Spin, Table, Tag, Typography } fr
 import type { ColumnsType } from "antd/es/table";
 import { api } from "../api";
 import { STATUS, fmtDuration } from "../upload";
+import { LiveTag } from "../statusStyle";
 
 interface Row {
   id: string; seq: number; channelName: string; programName: string; title: string; airDate: string | null; airTime: string | null;
-  durationSec: number | null; status: string; round: number; updatedAt: string; hasScript: boolean; hasTape: boolean;
+  durationSec: number | null; status: string; round: number; updatedAt: string; hasScript: boolean; hasTape: boolean; radioType: string;
 }
 
 /** Vào mục Upload: cấp ngay AssetForm ID (dùng lại phiếu nháp trống nếu có) rồi mở phiếu. */
@@ -42,7 +43,7 @@ export default function MyForms() {
     { title: "Trạng thái", dataIndex: "status", width: 170, render: (v: string, r) => <Tag color={STATUS[v]?.color}>{STATUS[v]?.label ?? v}{r.round > 1 && v.startsWith("cho_duyet") ? ` (lần ${r.round})` : ""}</Tag> },
     { title: "Kênh", dataIndex: "channelName", width: 130, render: (v: string) => v || "—" },
     { title: "Chương trình", dataIndex: "programName", ellipsis: true, render: (v: string) => v || "—" },
-    { title: "Tiêu đề", dataIndex: "title", ellipsis: true, render: (v: string) => v || <span style={{ color: "#999" }}>(chưa nhập)</span> },
+    { title: "Tiêu đề", dataIndex: "title", ellipsis: true, render: (v: string, r) => <>{r.radioType === "truc_tiep" && <LiveTag />}{v || <span style={{ color: "#999" }}>(chưa nhập)</span>}</> },
     { title: "Phát sóng", width: 140, render: (_, r) => (r.airDate ? `${r.airDate.split("-").reverse().join("/")} ${r.airTime ?? ""}` : "—") },
     { title: "Thời lượng", dataIndex: "durationSec", width: 100, render: (v: number | null) => fmtDuration(v) },
     { title: "Cập nhật", dataIndex: "updatedAt", width: 150, render: (v: string) => new Date(v).toLocaleString("vi-VN") },
@@ -57,7 +58,7 @@ export default function MyForms() {
           <Button type="primary" onClick={() => nav("/upload/new?force=1")}>Tạo phiếu mới</Button>
         </Space>
       </Space>
-      {needTape > 0 && <Alert type="success" showIcon style={{ marginBottom: 12 }} title={`Có ${needTape} phiếu đã duyệt nội dung, chờ bạn upload mp3 và gửi duyệt phát sóng.`} />}
+      {needTape > 0 && <Alert type="success" showIcon style={{ marginBottom: 12 }} title={`Có ${needTape} phiếu đã duyệt nội dung, chờ bạn gửi duyệt phát sóng (phiếu thông thường cần upload mp3 trước).`} />}
       {returned > 0 && <Alert type="error" showIcon style={{ marginBottom: 12 }} title={`Có ${returned} phiếu bị trả lại, cần sửa và gửi duyệt lại.`} />}
       {error && <Alert type="error" showIcon title={(error as Error).message} style={{ marginBottom: 12 }} />}
       <Table rowKey="id" size="small" loading={isLoading} dataSource={data?.forms ?? []} columns={columns} pagination={{ pageSize: 20 }} scroll={{ x: 900 }}

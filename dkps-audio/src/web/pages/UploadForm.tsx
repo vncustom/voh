@@ -4,8 +4,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert, Button, Card, DatePicker, Descriptions, Form, Input, Modal, Popconfirm, Progress, Result, Select, Space, Spin, Tag, TimePicker, Typography, message,
 } from "antd";
-import dayjs from "dayjs";
-import { ApiError, SLOT_LABEL, api } from "../api";
+import dayjs, { type Dayjs } from "dayjs";
+import { ApiError, RADIO_TYPE, SLOT_LABEL, api } from "../api";
 import { STATUS, UploadError, fmtDuration, fmtSize, readMp3Duration, uploadFile, type FinishResult, type ResumeState } from "../upload";
 import { ScriptViewer } from "../ScriptViewer";
 import { md5OfStream } from "../md5";
@@ -17,7 +17,7 @@ interface FileInfo { id: number; name: string; size: number; version: number; du
 interface Conflict { id: string; title: string; airStart: string; airEnd: string; status: string }
 interface Review { round: number; slot: string; result: string; reviewerName: string; comment: string; reviewedAt: string }
 interface FormDetail {
-  id: string; channelId: number | null; programId: number | null; title: string; sapo: string; airDate: string | null; airTime: string | null; radioNo: string;
+  id: string; channelId: number | null; programId: number | null; title: string; sapo: string; airDate: string | null; airTime: string | null; radioNo: string; radioType: string;
   durationSec: number | null; airStart: string | null; airEnd: string | null; status: string; round: number; canEdit: boolean; editScope: "full" | "broadcast" | null;
   files: { script: FileInfo | null; tape: FileInfo | null }; reviews: Review[];
   etereAssetId: string; etereTitle: string;
@@ -40,6 +40,9 @@ export default function UploadForm() {
   const [picker, setPicker] = useState<{ slots: FrameSlot[]; day: number | null; programId?: number } | null>(null);
   const channelId = Form.useWatch("channelId", form) as number | undefined;
   const programId = Form.useWatch("programId", form) as number | undefined;
+  const radioType = Form.useWatch("radioType", form) as string | undefined;
+  const startTime = Form.useWatch("airTime", form) as Dayjs | null | undefined;
+  const endTime = Form.useWatch("endTime", form) as Dayjs | null | undefined;
 
   const q = useQuery({
     queryKey: ["form", id],
@@ -61,6 +64,8 @@ export default function UploadForm() {
       airDate: f.airDate ? dayjs(f.airDate) : null,
       radioNo: f.radioNo,
       airTime: f.airTime ? dayjs(f.airTime, "HH:mm") : null,
+      radioType: f.radioType,
+      endTime: f.radioType === "truc_tiep" && f.airTime && f.durationSec ? dayjs(f.airTime, "HH:mm").add(f.durationSec, "second") : null,
     });
     setConflicts(q.data?.conflicts ?? []);
     setDirty(false);
@@ -92,6 +97,8 @@ export default function UploadForm() {
           airDate: v.airDate ? v.airDate.format("YYYY-MM-DD") : null,
           radioNo: v.radioNo ?? "",
           airTime: v.airTime ? v.airTime.format("HH:mm") : null,
+          radioType: v.radioType,
+          endTime: v.endTime ? v.endTime.format("HH:mm") : null,
         },
       });
       setConflicts(r.conflicts);
@@ -172,6 +179,7 @@ export default function UploadForm() {
     form.setFields([
       { name: "airDate", value: next, errors: [] },
       { name: "airTime", value: dayjs().hour(Number(s.start.slice(0, 2))).minute(Number(s.start.slice(3, 5))).second(0), errors: [] },
+      { name: "endTime", value: dayjs().hour(Number(s.end.slice(0, 2)) % 24).minute(Number(s.end.slice(3, 5))).second(0), errors: [] },
     ]);
     setDirty(true);
     setPicker(null);
@@ -203,7 +211,9 @@ export default function UploadForm() {
   // full: khai báo + kịch bản, gửi duyệt nội dung. broadcast: kịch bản đã duyệt, chỉ còn mp3 + giờ phát, gửi duyệt phát sóng.
   const full = f.editScope === "full";
   const broadcast = f.editScope === "broadcast";
-  const ready = full ? !!f.files.script : !!(f.files.tape && f.durationSec);
+  const live = (radioType ?? f.radioType) === "truc_tiep";
+  const liveMinutes = startTime && endTime ? (endTime.hour() * 60 + endTime.minute() - startTime.hour() * 60 - startTime.minute() + 1440) % 1440 : 0;
+  const ready = full ? !!f.files.script : live ? !!endTime : !!f.files.tape?.durationSec;
   const blocked = !ready || (broadcast && conflicts.length > 0);
   const programOptions = programsOf(channelId);
   const current = meta.data?.programs.find((p) => p.id === programId);
@@ -226,12 +236,12 @@ export default function UploadForm() {
       </div>
 
       {!editable && <Alert type="info" showIcon title={f.status === "hoan_thanh" ? "Phiếu đã hoàn thành." : "Phiếu đang chờ duyệt hoặc đã đóng, không thể sửa."} />}
-      {broadcast && f.status === "da_duyet_nd" && <Alert type="success" showIcon title="Kịch bản đã được duyệt. Upload file mp3 rồi bấm Gửi duyệt phát sóng." />}
+      {broadcast && f.status === "da_duyet_nd" && <Alert type="success" showIcon title={live ? "Kịch bản đã được duyệt. Phiếu trực tiếp không cần mp3: kiểm tra giờ phát rồi bấm Gửi duyệt phát sóng." : "Kịch bản đã được duyệt. Upload file mp3 rồi bấm Gửi duyệt phát sóng."} />}
       {rejected.length > 0 && (
         <Alert
           type="error"
           showIcon
-          title={broadcast ? "Bị trả lại ở bước phát sóng — thay file mp3 hoặc đổi giờ phát rồi gửi lại (không phải duyệt nội dung lại)" : "Phiếu bị trả lại — sửa rồi gửi duyệt nội dung lại"}
+          title={broadcast ? `Bị trả lại ở bước phát sóng — ${live ? "" : "thay file mp3 hoặc "}đổi giờ phát rồi gửi lại (không phải duyệt nội dung lại)` : "Phiếu bị trả lại — sửa rồi gửi duyệt nội dung lại"}
           description={rejected.map((r) => <div key={r.slot}><b>{SLOT_LABEL[r.slot]} ({r.reviewerName}):</b> {r.comment}</div>)}
         />
       )}
@@ -257,6 +267,9 @@ export default function UploadForm() {
           }}
           requiredMark={(label, { required }) => <>{label}{required && <Req />}</>}>
           <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
+            <Form.Item name="radioType" label="Thể loại radio" style={{ flex: "1 1 160px" }}>
+              <Select options={Object.entries(RADIO_TYPE).map(([value, label]) => ({ value, label }))} />
+            </Form.Item>
             <Form.Item name="channelId" label="Kênh sóng" rules={[{ required: true, message: "Chọn kênh sóng" }]} style={{ flex: "1 1 240px" }}>
               <Select placeholder="Chọn kênh" options={meta.data?.channels.map((c) => ({ value: c.id, label: c.name }))} />
             </Form.Item>
@@ -298,12 +311,19 @@ export default function UploadForm() {
                 <Button onClick={() => void pickFromFrame()}>Lấy từ khung</Button>
               </Space.Compact>
             </Form.Item>
+            {live ? (
+              <Form.Item name="endTime" label="Giờ kết thúc" rules={[{ required: true, message: "Chọn giờ kết thúc" }]} style={{ flex: "1 1 120px" }}>
+                <TimePicker format="HH:mm" minuteStep={1} needConfirm={false} style={{ width: "100%" }} />
+              </Form.Item>
+            ) : null}
             <Form.Item label="Thời lượng" style={{ flex: "1 1 90px" }}>
-              <Input readOnly value={f.durationSec ? fmtDuration(f.durationSec) : "Theo mp3"} />
+              <Input readOnly value={live ? (liveMinutes ? fmtDuration(liveMinutes * 60) : "—") : f.radioType === "thong_thuong" && f.durationSec ? fmtDuration(f.durationSec) : "Theo mp3"} />
             </Form.Item>
-            <Form.Item label="Giờ kết thúc" style={{ flex: "1 1 80px" }}>
-              <Input readOnly value={f.airEnd ? f.airEnd.slice(11, 19) : "—"} />
-            </Form.Item>
+            {!live && (
+              <Form.Item label="Giờ kết thúc" style={{ flex: "1 1 80px" }}>
+                <Input readOnly value={f.radioType === "thong_thuong" && f.airEnd ? f.airEnd.slice(11, 19) : "—"} />
+              </Form.Item>
+            )}
           </div>
           <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
             <Form.Item label="AssetForm ID (MOD nhập)" style={{ flex: "1 1 200px" }}>
@@ -328,11 +348,18 @@ export default function UploadForm() {
             kind="script" title="File kịch bản (.doc, .docx — tối đa 5 MB)" required accept=".doc,.docx" formId={f.id}
             current={f.files.script} editable={full} beforeUpload={beforeUpload} onDone={async (r) => { setConflicts(r.conflicts); await refresh(); }}
           />
-          <FileSlot
+          {live ? (
+            <div>
+              <Typography.Text strong>File tape (.mp3)</Typography.Text>
+              <div style={{ marginTop: 8 }}>
+                <Typography.Text type="secondary">Phiếu trực tiếp: không cần upload mp3.{f.files.tape ? ` File đã upload trước đó (${f.files.tape.name}) không được dùng.` : ""}</Typography.Text>
+              </div>
+            </div>
+          ) : <FileSlot
             kind="tape" title={full ? "File tape (.mp3 — tối đa 500 MB, chưa bắt buộc khi gửi duyệt nội dung)" : "File tape (.mp3 — tối đa 500 MB)"}
             required={!full} accept=".mp3,audio/mpeg" formId={f.id}
             current={f.files.tape} editable={editable} beforeUpload={beforeUpload} onDone={async (r) => { setConflicts(r.conflicts); await refresh(); }}
-          />
+          />}
         </div>
       </Card>
 
@@ -340,7 +367,8 @@ export default function UploadForm() {
         <Card title={full ? "3. Gửi duyệt nội dung" : "3. Gửi duyệt phát sóng"}>
           <Descriptions size="small" column={1} style={{ marginBottom: 12 }}>
             {full && <Descriptions.Item label="Kịch bản">{f.files.script ? "✔ Đã có" : "✘ Chưa có"}</Descriptions.Item>}
-            <Descriptions.Item label="File tape">{f.files.tape ? (f.durationSec ? `✔ Đã có, ${fmtDuration(f.durationSec)}` : "✘ Chưa đọc được thời lượng") : full ? "Chưa có (upload sau khi nội dung được duyệt cũng được)" : "✘ Chưa có"}</Descriptions.Item>
+            <Descriptions.Item label="File tape">{live ? "Không cần (trực tiếp)" : f.files.tape ? (f.files.tape.durationSec ? `✔ Đã có, ${fmtDuration(f.files.tape.durationSec)}` : "✘ Chưa đọc được thời lượng") : full ? "Chưa có (upload sau khi nội dung được duyệt cũng được)" : "✘ Chưa có"}</Descriptions.Item>
+            {live && <Descriptions.Item label="Giờ kết thúc">{endTime ? `✔ ${endTime.format("HH:mm")}` : "✘ Chưa nhập"}</Descriptions.Item>}
             {broadcast && <Descriptions.Item label="Trùng giờ">{conflicts.length ? "✘ Có trùng giờ cùng kênh" : "✔ Không"}</Descriptions.Item>}
           </Descriptions>
           <Popconfirm

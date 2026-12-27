@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { UPLOAD_ROLES, type AppEnv } from "../env";
 import { auditStmt, authRequired, csrf, nowIso, requireRole } from "../middleware";
 import {
-  FORM_FROM, FORM_SELECT, STATUS_LABEL, canEdit, canEditEtere, canView, editScope, isReviewer, computeAir, countWords, findConflicts, formDto,
+  FORM_FROM, FORM_SELECT, RADIO_TYPE_LABEL, STATUS_LABEL, isLive, canEdit, canEditEtere, canView, editScope, isReviewer, computeAir, countWords, findConflicts, formDto,
   isValidDate, isValidTime, parseFormId, slotsFor, suffixedName, todayVN, type FormRow,
 } from "../lib/forms";
 import { hasChannelReviewer, hasContentApprover } from "../lib/org";
@@ -76,7 +76,7 @@ forms.post("/", requireRole(...UPLOAD_ROLES), async (c) => {
     const empty = await c.env.DB.prepare(
       `SELECT f.seq, f.asset_form_id FROM asset_forms f
         WHERE f.created_by = ? AND f.status = 'nhap' AND f.round = 0 AND f.title = '' AND f.sapo = ''
-          AND f.channel_id IS NULL AND f.program_id IS NULL AND f.air_date IS NULL AND f.air_time IS NULL AND f.radio_no = ''
+          AND f.channel_id IS NULL AND f.program_id IS NULL AND f.air_date IS NULL AND f.air_time IS NULL AND f.radio_no = '' AND f.radio_type = 'thong_thuong'
           AND NOT EXISTS (SELECT 1 FROM asset_files a WHERE a.asset_seq = f.seq)
           AND NOT EXISTS (SELECT 1 FROM upload_sessions s WHERE s.asset_seq = f.seq)
         ORDER BY f.seq DESC LIMIT 1`,
@@ -140,6 +140,33 @@ function listQuery(c: Context<AppEnv>, ownOnly: boolean) {
   return { sql: where.length ? ` WHERE ${where.join(" AND ")}` : "", binds };
 }
 
+/** Thêm cho bảng Quản lý phiếu: tên người cập nhật cuối và người duyệt từng bước của lần duyệt hiện tại. */
+async function withPeople(db: D1Database, rows: FormRow[]) {
+  const seqs = JSON.stringify(rows.map((r) => r.seq));
+  const [updaters, reviews] = await db.batch([
+    db.prepare(
+      `SELECT f.seq, COALESCE(NULLIF(u.full_name, ''), f.updated_by) AS name FROM asset_forms f
+         LEFT JOIN users u ON u.username = f.updated_by WHERE f.seq IN (SELECT value FROM json_each(?))`,
+    ).bind(seqs),
+    db.prepare(
+      `SELECT r.asset_seq AS seq, r.slot, r.result, COALESCE(NULLIF(u.full_name, ''), r.reviewer) AS name FROM reviews r
+         JOIN asset_forms f ON f.seq = r.asset_seq AND f.round = r.round
+         LEFT JOIN users u ON u.username = r.reviewer WHERE r.asset_seq IN (SELECT value FROM json_each(?))`,
+    ).bind(seqs),
+  ]);
+  const updater = new Map((updaters.results as { seq: number; name: string }[]).map((r) => [r.seq, r.name]));
+  return rows.map((row) => ({
+    ...formDto(row),
+    // "partner": mã Etere do app của đối tác ghi vào
+    updatedByName: row.updated_by === "partner" ? "Đối tác (app)" : updater.get(row.seq) ?? row.updated_by,
+    approvals: Object.fromEntries(
+      (reviews.results as { seq: number; slot: string; result: string; name: string | null }[])
+        .filter((r) => r.seq === row.seq)
+        .map((r) => [r.slot, { result: r.result, name: r.name ?? "" }]),
+    ),
+  }));
+}
+
 forms.get("/", async (c) => {
   const me = c.get("user");
   const scope = c.req.query("scope") ?? "mine";
@@ -157,7 +184,7 @@ forms.get("/", async (c) => {
     c.env.DB.prepare(`${FORM_SELECT}${sql} ORDER BY f.seq DESC LIMIT ? OFFSET ?`).bind(...binds, pageSize, (page - 1) * pageSize),
     c.env.DB.prepare(`SELECT COUNT(*) AS n ${FORM_FROM}${sql}`).bind(...binds),
   ]);
-  return c.json({ forms: (rows.results as FormRow[]).map(formDto), total: (total.results[0] as { n: number }).n, page, pageSize });
+  return c.json({ forms: await withPeople(c.env.DB, rows.results as FormRow[]), total: (total.results[0] as { n: number }).n, page, pageSize });
 });
 
 // Xuất CSV (mở được bằng Excel) theo cùng bộ lọc, tối đa 5000 dòng
@@ -169,9 +196,9 @@ forms.get("/export", async (c) => {
   const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
   const csvText = (s: string) => (/^[=+\-@]/.test(s) ? `'${s}` : s);
   const dur = (s: number | null) => (s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "");
-  const lines = [["Mã phiếu", "Kênh", "Chương trình", "Tiêu đề", "Ngày phát sóng", "Số radio", "Giờ bắt đầu", "Giờ kết thúc", "Thời lượng (phút:giây)", "Trạng thái", "Người tạo", "Gửi duyệt lúc (UTC)", "AssetForm ID", "Title Etere", "MD5 file mp3"].map(esc).join(",")];
+  const lines = [["Mã phiếu", "Kênh", "Chương trình", "Tiêu đề", "Ngày phát sóng", "Số radio", "Giờ bắt đầu", "Giờ kết thúc", "Thời lượng (phút:giây)", "Trạng thái", "Người tạo", "Gửi duyệt lúc (UTC)", "AssetForm ID", "Title Etere", "MD5 file mp3", "Thể loại radio"].map(esc).join(",")];
   for (const r of results) {
-    lines.push([r.asset_form_id, r.channel_name, r.program_name, r.title, r.air_date, csvText(r.radio_no), r.air_time, r.air_end?.slice(11, 16), dur(r.duration_sec), STATUS_LABEL[r.status] ?? r.status, r.creator_name || r.created_by, r.submitted_at, csvText(r.etere_asset_id), csvText(r.etere_title), r.tape_md5].map(esc).join(","));
+    lines.push([r.asset_form_id, r.channel_name, r.program_name, r.title, r.air_date, csvText(r.radio_no), r.air_time, r.air_end?.slice(11, 16), dur(r.duration_sec), STATUS_LABEL[r.status] ?? r.status, r.creator_name || r.created_by, r.submitted_at, csvText(r.etere_asset_id), csvText(r.etere_title), r.tape_md5, RADIO_TYPE_LABEL[r.radio_type]].map(esc).join(","));
   }
   return new Response("\uFEFF" + lines.join("\r\n"), {
     headers: {
@@ -242,7 +269,13 @@ forms.patch("/:id", requireRole(...UPLOAD_ROLES), async (c) => {
     airDate: f.air_date,
     airTime: f.air_time,
     radioNo: f.radio_no,
+    radioType: f.radio_type,
   };
+  if (b.radioType !== undefined) {
+    const t = str(b.radioType, 20);
+    if (!RADIO_TYPE_LABEL[t]) return c.json({ error: "Thể loại radio không hợp lệ" }, 400);
+    next.radioType = t;
+  }
   if (b.channelId !== undefined) {
     const id = b.channelId === null ? null : Number(b.channelId);
     if (id !== null) {
@@ -299,13 +332,34 @@ forms.patch("/:id", requireRole(...UPLOAD_ROLES), async (c) => {
     if (wrong) return c.json({ error: "Chương trình này không phát trên kênh đã chọn" }, 400);
   }
 
-  const air = computeAir(next.airDate, next.airTime, f.duration_sec);
+  // Thời lượng: trực tiếp thì tính từ giờ kết thúc nhập tay, thông thường thì theo file mp3
+  let durationSec = f.duration_sec;
+  if (next.radioType === "truc_tiep") {
+    if (b.endTime === null || b.endTime === "") durationSec = null;
+    else if (b.endTime !== undefined) {
+      const t = str(b.endTime, 5);
+      const end = t === "24:00" ? "00:00" : t;
+      if (!isValidTime(end)) return c.json({ error: "Giờ kết thúc không hợp lệ (HH:MM)" }, 400);
+      if (!next.airTime) return c.json({ error: "Nhập giờ bắt đầu trước khi nhập giờ kết thúc" }, 400);
+      const minutes = (x: string) => Number(x.slice(0, 2)) * 60 + Number(x.slice(3, 5));
+      const span = (minutes(end) - minutes(next.airTime) + 1440) % 1440; // qua nửa đêm vẫn tính được
+      if (span === 0 || span > 12 * 60) return c.json({ error: "Giờ kết thúc phải sau giờ bắt đầu (tối đa 12 tiếng)" }, 400);
+      durationSec = span * 60;
+    } else if (!isLive(f)) durationSec = null; // vừa đổi sang trực tiếp: bỏ thời lượng của mp3
+  } else if (isLive(f)) {
+    const tape = await c.env.DB.prepare("SELECT duration_sec FROM asset_files WHERE asset_seq = ? AND kind = 'tape' AND is_current = 1 AND status = 'ready'")
+      .bind(f.seq)
+      .first<{ duration_sec: number | null }>();
+    durationSec = tape?.duration_sec ?? null;
+  }
+
+  const air = computeAir(next.airDate, next.airTime, durationSec);
   // Quy tắc 6(a): không cho lưu giờ làm trùng phiếu đang chiếm giờ
   let conflicts: Awaited<ReturnType<typeof findConflicts>> = [];
   if (next.channelId && air.start && air.end) {
     conflicts = await findConflicts(c.env.DB, next.channelId, air.start, air.end, f.seq);
     if (conflicts.length) {
-      const timeChanged = next.channelId !== f.channel_id || next.airDate !== f.air_date || next.airTime !== f.air_time;
+      const timeChanged = next.channelId !== f.channel_id || air.start !== f.air_start || air.end !== f.air_end;
       if (timeChanged) {
         return c.json({ error: "Trùng giờ với phiếu khác cùng kênh, không thể lưu khung giờ này", conflicts }, 409);
       }
@@ -337,8 +391,8 @@ forms.patch("/:id", requireRole(...UPLOAD_ROLES), async (c) => {
   await c.env.DB.batch([
     c.env.DB.prepare(
       `UPDATE asset_forms SET channel_id = ?, program_id = ?, title = ?, sapo = ?, air_date = ?, air_time = ?,
-              air_start = ?, air_end = ?, radio_no = ?, updated_by = ?, updated_at = ? WHERE seq = ?`,
-    ).bind(next.channelId, next.programId, next.title, next.sapo, next.airDate, next.airTime, air.start, air.end, next.radioNo, me.username, now, f.seq),
+              air_start = ?, air_end = ?, duration_sec = ?, radio_no = ?, radio_type = ?, updated_by = ?, updated_at = ? WHERE seq = ?`,
+    ).bind(next.channelId, next.programId, next.title, next.sapo, next.airDate, next.airTime, air.start, air.end, durationSec, next.radioNo, next.radioType, me.username, now, f.seq),
     auditStmt(c.env.DB, me.username, "form_update", "form", f.asset_form_id, { fields: Object.keys(b) }),
   ]);
   return c.json({ ok: true, airStart: air.start, airEnd: air.end, conflicts });
@@ -367,6 +421,7 @@ forms.patch("/:id/etere", requireRole("mod"), async (c) => {
 // Cùng một đường dẫn cho 2 lần gửi, máy chủ tự xác định theo trạng thái:
 //   full      -> gửi duyệt nội dung (cần kịch bản, chưa cần mp3)
 //   broadcast -> gửi duyệt phát sóng (kịch bản đã duyệt, cần mp3; giữ khung giờ từ lúc này)
+// Phiếu trực tiếp không cần mp3, nhưng cần giờ kết thúc ở cả 2 lần gửi.
 forms.post("/:id/submit", requireRole(...UPLOAD_ROLES), async (c) => {
   const me = c.get("user");
   const f = await loadForm(c, c.req.param("id"));
@@ -382,9 +437,10 @@ forms.post("/:id/submit", requireRole(...UPLOAD_ROLES), async (c) => {
   if (!f.sapo) missing.push("Giới thiệu ngắn");
   if (!f.air_date) missing.push("Ngày phát sóng");
   if (!f.air_time) missing.push("Giờ bắt đầu");
+  if (isLive(f) && f.air_time && !f.duration_sec) missing.push("Giờ kết thúc");
   if (content) {
     if (!f.has_script) missing.push("File kịch bản");
-  } else {
+  } else if (!isLive(f)) {
     if (!f.has_tape) missing.push("File tape (mp3)");
     else if (!f.duration_sec) missing.push("Thời lượng (chưa đọc được từ file mp3)");
   }

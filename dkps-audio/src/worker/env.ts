@@ -10,7 +10,7 @@ export interface Env extends DropboxEnv {
   SPIKE_KEY: string; // chỉ dùng cho M0; xóa sau khi chốt phương án upload
 }
 
-export const ROLES = ["admin", "bien_tap_audio", "ban_phu_trach", "mod"] as const; // ban_phu_trach: "Duyệt nội dung"; mod: nhập mã Etere, upload, duyệt mọi bước
+export const ROLES = ["admin", "bien_tap_audio", "ban_phu_trach", "mod", "sua_khung"] as const; // ban_phu_trach: "Duyệt nội dung"; mod: nhập mã Etere, upload, duyệt mọi bước; sua_khung: sửa khung tham khảo
 export type Role = (typeof ROLES)[number];
 export const UPLOAD_ROLES: Role[] = ["bien_tap_audio", "mod"]; // tạo phiếu, upload, gửi duyệt
 

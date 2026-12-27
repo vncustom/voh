@@ -219,10 +219,10 @@ Phiếu đã ghi đủ 2 trường sẽ không còn xuất hiện ở bước 1.
 
 Trạng thái phiếu, theo thứ tự quy trình:
 
-| `status` | Ý nghĩa | File mp3 |
+| `status` | Ý nghĩa | File mp3 (phiếu thông thường) |
 |---|---|---|
 | `cho_duyet_nd` | Chờ duyệt nội dung (kịch bản) | có thể chưa có |
-| `da_duyet_nd` | Đã duyệt nội dung, chờ biên tập gửi mp3 | có thể chưa có |
+| `da_duyet_nd` | Đã duyệt nội dung, chờ biên tập gửi duyệt phát sóng | có thể chưa có |
 | `cho_duyet_ps` | Chờ duyệt phát sóng (đang chờ kiểm tra) | có |
 | `dat_chuan` | Đạt chuẩn phát sóng, chờ duyệt phát sóng | có |
 | `hoan_thanh` | Hoàn thành | có |
@@ -249,6 +249,8 @@ Khi lật trang với `missing=1`: phiếu vừa ghi mã sẽ rời danh sách l
     "title": "Tư vấn pháp luật",
     "sapo": "Giới thiệu ngắn…",
     "radioNo": "",
+    "radioType": "thong_thuong",
+    "radioTypeLabel": "Thông thường",
     "airDate": "2027-01-05",
     "airTime": "08:00",
     "airStart": "2027-01-05 08:00:00",
@@ -268,6 +270,7 @@ Khi lật trang với `missing=1`: phiếu vừa ghi mã sẽ rời danh sách l
 ```
 
 - `airDate`, `airTime`, `airStart`, `airEnd`: **giờ Việt Nam**. `submittedAt`, `updatedAt`: giờ **UTC**.
+- `radioType`: `thong_thuong` hoặc `truc_tiep`. Phiếu **trực tiếp** không có file mp3 ở mọi trạng thái; `durationSec` và `airEnd` lấy theo giờ kết thúc đã đăng ký.
 - `tapeMd5`: MD5 (32 ký tự hex) của file mp3, dùng để đối chiếu file sau khi chép. Rỗng nếu chưa có mp3 hoặc file upload trước khi hệ thống có trường này.
 - `id` là mã phiếu của hệ thống đăng ký, **khác** với *AssetForm ID* (`etereAssetId`).
 - Một số trường có thể rỗng hoặc `null` (ví dụ `durationSec`, `airStart` của phiếu bị trả lại).
@@ -325,7 +328,7 @@ Trong thư mục [`partner`](../partner) có app mẫu viết bằng Python đ�
 | File | Nội dung |
 |---|---|
 | `dkps_partner.py` | khóa máy, ký, gọi API, chế độ dòng lệnh |
-| `dkps_partner_gui.pyw` | giao diện tìm phiếu và ghi mã (bấm đúp để mở, nút **Sao chép mã máy**) |
+| `dkps_partner_gui.pyw` | giao diện tìm phiếu theo khoảng ngày và kênh, ghi mã, **Xuất Excel** (chọn cột; mặc định là bản lịch phát sóng trình ký) (bấm đúp để mở, nút **Sao chép mã máy**) |
 
 ```powershell
 python dkps_partner.py code

@@ -7,11 +7,14 @@ Chỉ cần Windows + Python 3.8+ (bộ cài python.org đã có sẵn Tkinter),
 import ctypes
 import os
 import queue
+import re
 import sys
 import threading
 import tkinter as tk
+import zipfile
 from datetime import date, datetime, timedelta
-from tkinter import font as tkfont, messagebox, ttk
+from tkinter import filedialog, font as tkfont, messagebox, ttk
+from xml.sax.saxutils import escape
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from dkps_partner import DEFAULT_URL, DkpsClient, device_id, machine_code  # noqa: E402
@@ -44,6 +47,7 @@ FIELDS = [
     ("airEnd", "Kết thúc", 70),
     ("channelName", "Kênh", 95),
     ("programName", "Chương trình", 160),
+    ("radioTypeLabel", "Thể loại radio", 100),
     ("title", "Tiêu đề", 240),
     ("durationSec", "Thời lượng", 75),
     ("etereAssetId", "AssetForm ID", 110),
@@ -60,12 +64,128 @@ FIELDS = [
 ]
 
 
+# Cột chọn sẵn khi xuất Excel: đủ cho bản lịch phát sóng trình ký (thêm cột STT tự động)
+EXPORT_DEFAULT = ["airDate", "airTime", "channelName", "programName", "title", "durationSec"]
+
+
 def parse_date(text):
-    """'05/01/2027' -> '2027-01-05'; rỗng -> '' (không giới hạn)."""
+    """'05/01/2027' -> '2027-01-05'; bỏ trống là lỗi (luôn tìm trong một khoảng ngày)."""
     text = text.strip().replace("-", "/").replace(".", "/")
-    if not text:
-        return ""
     return datetime.strptime(text, "%d/%m/%Y").date().isoformat()
+
+
+# ---- Ghi file Excel (.xlsx) bằng thư viện chuẩn: file .xlsx là một gói zip chứa XML ----
+_XLSX_HEAD = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n'
+_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+_REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+_PKG = "http://schemas.openxmlformats.org/package/2006"
+# kiểu ô: 0 thường, 1 tiêu đề lớn, 2 dòng phụ, 3 tên cột, 4 ô dữ liệu, 5 chỗ ký
+_STYLES = f"""<styleSheet xmlns="{_MAIN}">
+<fonts count="4"><font><sz val="12"/><name val="Times New Roman"/></font><font><b/><sz val="16"/><name val="Times New Roman"/></font>
+<font><i/><sz val="12"/><name val="Times New Roman"/></font><font><b/><sz val="12"/><name val="Times New Roman"/></font></fonts>
+<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>
+<fill><patternFill patternType="solid"><fgColor rgb="FFE7E6E6"/><bgColor indexed="64"/></patternFill></fill></fills>
+<borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border>
+<border><left style="thin"/><right style="thin"/><top style="thin"/><bottom style="thin"/><diagonal/></border></borders>
+<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+<cellXfs count="6">
+<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="center"/></xf>
+<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="center"/></xf>
+<xf numFmtId="0" fontId="3" fillId="2" borderId="1" xfId="0" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+<xf numFmtId="49" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
+<xf numFmtId="0" fontId="3" fillId="0" borderId="0" xfId="0" applyAlignment="1"><alignment horizontal="center"/></xf>
+</cellXfs>
+<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
+</styleSheet>"""
+
+
+def _column(i):
+    """0 -> A, 25 -> Z, 26 -> AA."""
+    name = ""
+    i += 1
+    while i:
+        i, r = divmod(i - 1, 26)
+        name = chr(65 + r) + name
+    return name
+
+
+def _cell(col, row, value, style):
+    # ghi dạng chữ (inlineStr): nội dung bắt đầu bằng "=" cũng không bị Excel hiểu là công thức
+    text = escape(re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", str(value)))
+    return f'<c r="{_column(col)}{row}" s="{style}" t="inlineStr"><is><t xml:space="preserve">{text}</t></is></c>'
+
+
+def write_xlsx(path, title, subtitle, headers, rows, widths):
+    """Bản in A4 ngang: tiêu đề, bảng có kẻ khung (dòng tên cột lặp lại ở mỗi trang), chỗ ký ở cuối."""
+    last = _column(len(headers) - 1)
+    sheet, merges = [], []
+
+    def add(cells, height=None):
+        number = len(sheet) + 1
+        attrs = f' ht="{height}" customHeight="1"' if height else ""
+        sheet.append(f'<row r="{number}"{attrs}>' + "".join(_cell(c, number, v, s) for c, v, s in cells) + "</row>")
+        return number
+
+    for text, style, height in ((title, 1, 24), (subtitle, 2, None)):
+        n = add([(0, text, style)], height)
+        if len(headers) > 1:
+            merges.append(f"A{n}:{last}{n}")
+    add([])
+    header_row = add([(i, h, 3) for i, h in enumerate(headers)], 22)
+    for row in rows:
+        add([(i, v, 4) for i, v in enumerate(row)])
+    add([])
+    # hai chỗ ký: người lập bên trái, lãnh đạo bên phải
+    total = len(headers)
+    half = max(total // 2, 1)
+    signers = [(0, half - 1, "NGƯỜI LẬP"), (half, total - 1, "LÃNH ĐẠO DUYỆT")] if total > 1 else [(0, 0, "LÃNH ĐẠO DUYỆT")]
+    for texts, style in (([s[2] for s in signers], 5), (["(Ký, ghi rõ họ tên)"] * len(signers), 2)):
+        n = add([(start, text, style) for (start, _, _), text in zip(signers, texts)])
+        merges += [f"{_column(a)}{n}:{_column(b)}{n}" for a, b, _ in signers if b > a]
+
+    cols = "".join(f'<col min="{i}" max="{i}" width="{w}" customWidth="1"/>' for i, w in enumerate(widths, 1))
+    merge_xml = f'<mergeCells count="{len(merges)}">' + "".join(f'<mergeCell ref="{m}"/>' for m in merges) + "</mergeCells>" if merges else ""
+    worksheet = (
+        f'<worksheet xmlns="{_MAIN}"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><cols>{cols}</cols>'
+        f'<sheetData>{"".join(sheet)}</sheetData>{merge_xml}'
+        '<printOptions horizontalCentered="1"/><pageMargins left="0.4" right="0.4" top="0.5" bottom="0.5" header="0.3" footer="0.3"/>'
+        '<pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="0"/></worksheet>'
+    )
+    workbook = (
+        f'<workbook xmlns="{_MAIN}" xmlns:r="{_REL}"><sheets><sheet name="Lịch phát sóng" sheetId="1" r:id="rId1"/></sheets>'
+        f'<definedNames><definedName name="_xlnm.Print_Titles" localSheetId="0">\'Lịch phát sóng\'!${header_row}:${header_row}</definedName></definedNames></workbook>'
+    )
+    kind = "application/vnd.openxmlformats-officedocument.spreadsheetml"
+    files = {
+        "[Content_Types].xml": f'<Types xmlns="{_PKG}/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+        f'<Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="{kind}.sheet.main+xml"/>'
+        f'<Override PartName="/xl/worksheets/sheet1.xml" ContentType="{kind}.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="{kind}.styles+xml"/></Types>',
+        "_rels/.rels": f'<Relationships xmlns="{_PKG}/relationships"><Relationship Id="rId1" Type="{_REL}/officeDocument" Target="xl/workbook.xml"/></Relationships>',
+        "xl/workbook.xml": workbook,
+        "xl/_rels/workbook.xml.rels": f'<Relationships xmlns="{_PKG}/relationships"><Relationship Id="rId1" Type="{_REL}/worksheet" Target="worksheets/sheet1.xml"/>'
+        f'<Relationship Id="rId2" Type="{_REL}/styles" Target="styles.xml"/></Relationships>',
+        "xl/styles.xml": _STYLES,
+        "xl/worksheets/sheet1.xml": worksheet,
+    }
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, xml in files.items():
+            z.writestr(name, _XLSX_HEAD + xml)
+
+
+def export_schedule(path, forms, keys, date_from, date_to, channel):
+    """Ghi các phiếu ra Excel theo thứ tự phát sóng. keys: tên trường API được chọn."""
+    labels = {k: label for k, label, _ in FIELDS}
+    widths = {k: max(10, min(50, round(width / 6))) for k, _, width in FIELDS}
+    widths.update(title=48, programName=26, channelName=14, airDate=12, airTime=10, durationSec=11)
+    ordered = sorted(forms, key=lambda f: (f.get("airDate") or "9999", f.get("airTime") or "", f.get("channelName") or "", f.get("id")))
+    rows = []
+    for number, form in enumerate(ordered, 1):
+        shown = display(form)
+        rows.append([number] + [shown[k] for k in keys])
+    vn = lambda iso: "/".join(reversed(iso.split("-")))
+    days = f"Ngày {vn(date_from)}" if date_from == date_to else f"Từ ngày {vn(date_from)} đến ngày {vn(date_to)}"
+    write_xlsx(path, "LỊCH PHÁT SÓNG", f"{days} – {channel}", ["STT"] + [labels[k] for k in keys], rows, [6] + [widths[k] for k in keys])
 
 
 def show_date(d):
@@ -98,6 +218,8 @@ class App:
         self.root = root
         self.busy = False
         self.rows = {}  # mã phiếu -> dữ liệu gốc từ API
+        self.searched = None  # (từ ngày, đến ngày, tên kênh) của kết quả đang hiện
+        self.export_keys = list(EXPORT_DEFAULT)
         root.title("Tra cứu phiếu phát sóng – mã Etere")
 
         scale = root.winfo_fpixels("1i") / 96  # màn hình phóng to 125%, 150%…
@@ -118,7 +240,7 @@ class App:
         self.v_missing = tk.BooleanVar(value=False)
         self.v_asset = tk.StringVar()
         self.v_title = tk.StringVar()
-        self.status = tk.StringVar(value="Chọn ngày phát sóng hoặc kênh rồi bấm Tìm.")
+        self.status = tk.StringVar(value="Chọn ngày phát sóng và kênh rồi bấm Tìm.")
 
         self._build()
         self.show_device()
@@ -147,7 +269,7 @@ class App:
         ttk.Label(dates, text="đến").pack(side="left", **pad)
         ttk.Entry(dates, textvariable=self.v_to, width=11).pack(side="left", **pad)
         ttk.Label(dates, text="(ngày/tháng/năm)", foreground="gray").pack(side="left", **pad)
-        for label, days in (("Hôm nay", (0, 0)), ("Ngày mai", (1, 1)), ("7 ngày tới", (0, 6)), ("Mọi ngày", None)):
+        for label, days in (("Hôm nay", (0, 0)), ("Ngày mai", (1, 1)), ("7 ngày tới", (0, 6))):
             ttk.Button(dates, text=label, command=lambda d=days: self.quick(d)).pack(side="left", padx=px(2))
 
         opts = ttk.Frame(find)
@@ -159,6 +281,8 @@ class App:
         ttk.Checkbutton(opts, text="Chỉ phiếu chưa đủ mã Etere", variable=self.v_missing).pack(side="left", **pad)
         self.btn_search = ttk.Button(opts, text="Tìm", command=self.search)
         self.btn_search.pack(side="left", padx=px(10))
+        self.btn_export = ttk.Button(opts, text="Xuất Excel…", command=self.choose_export, state="disabled")
+        self.btn_export.pack(side="left")
 
         panes = ttk.PanedWindow(self.root, orient="vertical")
         panes.grid(row=2, column=0, sticky="nsew", padx=px(8))
@@ -209,12 +333,8 @@ class App:
 
     # ---- hành động ----
     def quick(self, days):
-        if days is None:
-            self.v_from.set("")
-            self.v_to.set("")
-        else:
-            self.v_from.set(show_date(date.today() + timedelta(days=days[0])))
-            self.v_to.set(show_date(date.today() + timedelta(days=days[1])))
+        self.v_from.set(show_date(date.today() + timedelta(days=days[0])))
+        self.v_to.set(show_date(date.today() + timedelta(days=days[1])))
         if self.has_key:
             self.search()
 
@@ -229,6 +349,7 @@ class App:
         self.root.configure(cursor="watch" if busy else "")
         self.btn_search.configure(state="disabled" if busy else "normal")
         self.btn_save.configure(state="disabled" if busy or not self.selected() else "normal")
+        self.btn_export.configure(state="disabled" if busy or not self.rows else "normal")
 
     def run_bg(self, work, done, waiting):
         """Gọi API ở luồng phụ để cửa sổ không bị đứng; kết quả xử lý ở luồng giao diện."""
@@ -307,9 +428,9 @@ class App:
         try:
             date_from, date_to = parse_date(self.v_from.get()), parse_date(self.v_to.get())
         except ValueError:
-            self.error("Ngày phải có dạng ngày/tháng/năm, ví dụ 05/01/2027")
+            self.error("Nhập đủ ngày 'từ' và ngày 'đến', dạng ngày/tháng/năm, ví dụ 05/01/2027")
             return
-        if date_from and date_to and date_from > date_to:
+        if date_from > date_to:
             self.error("Ngày 'từ' đang sau ngày 'đến'")
             return
         try:
@@ -322,7 +443,10 @@ class App:
             channel=CHANNELS[self.v_channel.get()], date_from=date_from, date_to=date_to,
         )
 
+        channel_name = self.v_channel.get()
+
         def done(forms):
+            self.searched = (date_from, date_to, channel_name)
             self.fill(forms)
             self.status.set(f"Tìm thấy {len(forms)} phiếu." if forms else "Không có phiếu nào đúng tiêu chí.")
 
@@ -336,7 +460,64 @@ class App:
             self.tree.insert("", "end", iid=form["id"], values=self.row_values(form))
         if forms:
             self.tree.selection_set(keep[0] if keep and keep[0] in self.rows else forms[0]["id"])
+        self.btn_export.configure(state="normal" if forms else "disabled")
         self.show_detail()
+
+    # ---- xuất Excel ----
+    def choose_export(self):
+        """Cửa sổ chọn cột rồi lưu file."""
+        if not self.rows:
+            return
+        px = self.px
+        win = tk.Toplevel(self.root)
+        win.title("Xuất Excel – chọn cột")
+        win.transient(self.root)
+        ttk.Label(win, text=f"Xuất {len(self.rows)} phiếu đang hiện, sắp theo giờ phát. Cột STT được thêm tự động.").grid(
+            row=0, column=0, columnspan=3, sticky="w", padx=px(10), pady=px(8))
+        ticks = {key: tk.BooleanVar(win, value=key in self.export_keys) for key, _, _ in FIELDS}
+        rows = (len(FIELDS) + 2) // 3
+        for i, (key, label, _) in enumerate(FIELDS):
+            ttk.Checkbutton(win, text=label, variable=ticks[key]).grid(row=1 + i % rows, column=i // rows, sticky="w", padx=px(10), pady=px(2))
+
+        def tick(keys):
+            for key, var in ticks.items():
+                var.set(key in keys)
+
+        def save():
+            keys = [key for key, _, _ in FIELDS if ticks[key].get()]
+            if not keys:
+                messagebox.showwarning("Xuất Excel", "Chọn ít nhất một cột.", parent=win)
+                return
+            date_from, date_to, channel = self.searched
+            path = filedialog.asksaveasfilename(
+                parent=win, title="Lưu file Excel", defaultextension=".xlsx", filetypes=[("Excel", "*.xlsx")],
+                initialfile=f"lich-phat-song_{date_from}_{date_to}.xlsx",
+            )
+            if not path:
+                return
+            try:
+                export_schedule(path, list(self.rows.values()), keys, date_from, date_to, channel)
+            except PermissionError:
+                messagebox.showerror("Xuất Excel", "Không ghi được. Nếu file đang mở trong Excel, hãy đóng lại rồi thử lại.", parent=win)
+                return
+            except OSError as e:
+                messagebox.showerror("Xuất Excel", f"Không ghi được file: {e}", parent=win)
+                return
+            self.export_keys = keys
+            win.destroy()
+            self.status.set(f"Đã xuất {len(self.rows)} phiếu ra {path}")
+            if messagebox.askyesno("Xuất Excel", "Đã lưu. Mở file ngay?", parent=self.root) and hasattr(os, "startfile"):
+                os.startfile(path)
+
+        bar = ttk.Frame(win)
+        bar.grid(row=rows + 1, column=0, columnspan=3, sticky="ew", padx=px(10), pady=px(10))
+        ttk.Button(bar, text="Cột trình ký", command=lambda: tick(EXPORT_DEFAULT)).pack(side="left")
+        ttk.Button(bar, text="Chọn tất cả", command=lambda: tick([k for k, _, _ in FIELDS])).pack(side="left", padx=px(4))
+        ttk.Button(bar, text="Bỏ chọn", command=lambda: tick([])).pack(side="left")
+        ttk.Button(bar, text="Đóng", command=win.destroy).pack(side="right")
+        ttk.Button(bar, text="Lưu file…", command=save).pack(side="right", padx=px(6))
+        win.grab_set()
+        self.export_window, self.export_save = win, save
 
     def row_values(self, form):
         shown = display(form)

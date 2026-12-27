@@ -1,5 +1,5 @@
 // Khung phát sóng tham khảo: lịch mẫu theo tuần của từng kênh, tuần nào cũng lặp lại.
-// Ai đăng nhập cũng xem được; chỉ Ban Chương trình và admin được sửa.
+// Ai đăng nhập cũng xem được; chỉ admin và người có vai trò "Sửa khung" được sửa.
 import { Hono } from "hono";
 import type { AppEnv } from "../env";
 import { auditStmt, authRequired, csrf } from "../middleware";
@@ -41,7 +41,7 @@ frame.get("/", async (c) => {
 // Thêm khung giờ, hoặc sửa một khung (replaceId) rồi áp dụng cho các thứ đã chọn.
 frame.post("/slots", async (c) => {
   const me = c.get("user");
-  if (!canEditFrame(me)) return c.json({ error: "Chỉ Ban Chương trình được sửa khung tham khảo" }, 403);
+  if (!canEditFrame(me)) return c.json({ error: "Bạn không có quyền sửa khung tham khảo" }, 403);
   const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
   const channelId = Number(b.channelId);
   const weekdays = weekdaysOf(b.weekdays);
@@ -92,7 +92,7 @@ frame.post("/slots", async (c) => {
 // Xóa một khung; ?days=2,3 xóa luôn khung giống hệt ở các thứ đó.
 frame.delete("/slots/:id", async (c) => {
   const me = c.get("user");
-  if (!canEditFrame(me)) return c.json({ error: "Chỉ Ban Chương trình được sửa khung tham khảo" }, 403);
+  if (!canEditFrame(me)) return c.json({ error: "Bạn không có quyền sửa khung tham khảo" }, 403);
   const old = await c.env.DB.prepare(`${SELECT} WHERE s.id = ?`).bind(Number(c.req.param("id"))).first<SlotRow>();
   if (!old) return c.json({ error: "Khung giờ này đã bị xóa, hãy tải lại" }, 404);
   const days = weekdaysOf((c.req.query("days") ?? "").split(","));

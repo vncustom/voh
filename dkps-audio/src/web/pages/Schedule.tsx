@@ -9,7 +9,7 @@ import interactionPlugin from "@fullcalendar/interaction";
 import viLocale from "@fullcalendar/core/locales/vi";
 import type { EventInput } from "@fullcalendar/core";
 import dayjs from "dayjs";
-import { SLOTS, SLOT_LABEL, api } from "../api";
+import { RADIO_TYPE, SLOTS, SLOT_LABEL, api } from "../api";
 import { useAuth } from "../auth";
 import { STATUS, fmtDuration, fmtSize } from "../upload";
 import { RESULT } from "./Review";
@@ -24,7 +24,7 @@ interface Ev {
 }
 interface Detail {
   id: string; channelName: string; programName: string; title: string; sapo: string; airStart: string | null; airEnd: string | null;
-  durationSec: number | null; status: string; round: number; creatorName: string; submittedAt: string; radioNo: string;
+  durationSec: number | null; status: string; round: number; creatorName: string; submittedAt: string; radioNo: string; radioType: string;
   files: { script: { id: number; name: string; size: number } | null; tape: { id: number; name: string; size: number } | null };
   tapeMd5: string;
   reviews: { slot: string; result: string; reviewerName: string; comment: string; reviewedAt: string }[];
@@ -192,6 +192,7 @@ function DetailDrawer({ id, onClose }: { id: string | null; onClose: () => void 
           </div>
           <Descriptions size="small" column={1} bordered>
             <Descriptions.Item label="Chương trình">{f.programName}</Descriptions.Item>
+            <Descriptions.Item label="Thể loại radio">{RADIO_TYPE[f.radioType]}</Descriptions.Item>
             <Descriptions.Item label="Người tạo">{f.creatorName}</Descriptions.Item>
             {f.radioNo && <Descriptions.Item label="Số radio">{f.radioNo}</Descriptions.Item>}
             {f.etereAssetId && <Descriptions.Item label="AssetForm ID">{f.etereAssetId}</Descriptions.Item>}

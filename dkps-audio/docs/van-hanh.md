@@ -73,6 +73,7 @@ Quay lại bản trước nếu bản mới lỗi: Cloudflare Dashboard → Work
    | Kiểm tra phát sóng | kiểm tra mp3 trước khi duyệt phát sóng | chọn **từng kênh** |
    | Duyệt phát sóng | duyệt đủ điều kiện phát sóng | chọn **từng kênh** |
    | MOD | nhập AssetForm ID / Title Etere, upload, duyệt mọi bước của mọi Ban và kênh | ô chọn vai trò |
+   | Sửa khung | sửa khung phát sóng tham khảo của mọi kênh (menu **Sửa khung phát sóng**) | ô chọn vai trò |
    | Quản trị | toàn quyền | ô chọn vai trò |
 
    - Kênh chưa có người **Kiểm tra** và người **Duyệt** thì Biên tập không gửi duyệt phát sóng được cho kênh đó.
@@ -90,11 +91,12 @@ Duyệt **tuần tự**, 3 bước. Không ai được duyệt phiếu của ch�
 | 1 | Biên tập tạo phiếu, upload kịch bản (chưa cần mp3) | Nháp |
 | 2 | Biên tập **Gửi duyệt nội dung** | Chờ duyệt nội dung |
 | 3 | Duyệt nội dung (cùng Ban) bấm Đạt | Đã duyệt nội dung |
-| 4 | Biên tập upload mp3, **Gửi duyệt phát sóng** | Chờ duyệt phát sóng |
+| 4 | Biên tập upload mp3 (phiếu trực tiếp không cần), **Gửi duyệt phát sóng** | Chờ duyệt phát sóng |
 | 5 | Người kiểm tra phát sóng của kênh đó bấm Đạt | Đạt chuẩn phát sóng |
 | 6 | Người duyệt phát sóng của kênh đó bấm Đạt | Hoàn thành |
 
 - **Không đạt** (bắt buộc nhận xét) → *Bị trả lại*. Bị trả ở bước 3: sửa mọi thứ rồi làm lại từ bước 2. Bị trả ở bước 5 hoặc 6: kịch bản giữ nguyên, chỉ thay mp3 / đổi kênh, giờ phát rồi làm lại từ bước 4.
+- **Thể loại radio** chọn trên phiếu, mặc định *Thông thường*. Phiếu *Trực tiếp* không upload mp3, người đăng ký nhập **Giờ kết thúc** (cần để giữ khung giờ và kiểm tra trùng); các bước duyệt giữ nguyên.
 - Từ *Đã duyệt nội dung* trở đi Biên tập không đổi được chương trình, tiêu đề, giới thiệu và kịch bản. Cần sửa thì admin **Mở lại phiếu** (duyệt lại từ đầu).
 - **Khung giờ phát được giữ từ bước 4**: phiếu nào gửi duyệt phát sóng trước thì được giờ đó.
 - "Ban phụ trách" = `ds_vai_tro` là `truong_ban`, `pho_ban`, `truong_phong`, `pho_phong`, `GĐ Trung tâm` hoặc `Phó Giám đốc TT`: tự có quyền Duyệt nội dung cho Ban mình.
@@ -201,8 +203,8 @@ Cloudflare tự cấp chứng chỉ HTTPS. Sau đó có thể tắt địa chỉ
 
 **Biên tập:**
 
-1. Bấm **Upload** (hệ thống cấp mã `A<số>`) → điền kênh, chương trình, tiêu đề (≤ 22 từ), giới thiệu, ngày, giờ → upload kịch bản `.doc/.docx` → **Gửi duyệt nội dung**. Chưa cần file mp3.
-2. Khi phiếu là *Đã duyệt nội dung* (xem ở **Phiếu của tôi**): upload file `.mp3` (thời lượng và MD5 tự điền) → **Gửi duyệt phát sóng**.
+1. Bấm **Upload** (hệ thống cấp mã `A<số>`) → điền kênh, chương trình, tiêu đề (≤ 22 từ), giới thiệu, ngày, giờ → upload kịch bản `.doc/.docx` → **Gửi duyệt nội dung**. Chưa cần file mp3. Phiếu trực tiếp: chọn **Thể loại radio** = *Trực tiếp* và nhập thêm **Giờ kết thúc**.
+2. Khi phiếu là *Đã duyệt nội dung* (xem ở **Phiếu của tôi**): upload file `.mp3` (thời lượng và MD5 tự điền) → **Gửi duyệt phát sóng**. Phiếu trực tiếp bỏ bước upload, chỉ bấm gửi.
 
 Phải chọn kênh trước khi upload: tên file được gắn thêm `_kênh_ngàygiờ` (vd `tenchuongtrinh_fm999_20261217104810.mp3`, giờ Việt Nam); đổi kênh thì tên file đổi theo.
 Phiếu bị trả lại sẽ có nhận xét màu đỏ ở đầu phiếu: sửa rồi gửi lại. Bị trả ở bước phát sóng thì không phải duyệt nội dung lại.
@@ -214,8 +216,10 @@ Phiếu bị trả lại sẽ có nhận xét màu đỏ ở đầu phiếu: s�
 **Chương trình theo kênh và khung phát sóng tham khảo:**
 
 - Mỗi chương trình gán cho một hay nhiều kênh (admin: **Danh mục** → **Chương trình**). Trên phiếu chỉ hiện chương trình của kênh đã chọn; kênh chưa có chương trình nào thì hiện tất cả.
-- **Lịch phát sóng** → tab **Khung phát sóng tham khảo**: khung mẫu theo tuần của từng kênh, tuần nào cũng như nhau. Khung này không giữ chỗ và không ảnh hưởng việc kiểm tra trùng giờ. Khung đổi màu theo trạng thái phiếu cùng chương trình có giờ phát chạm vào khung trong ngày đó; bấm vào khung có màu để xem phiếu.
-- Người thuộc **Ban CT** và admin được sửa: bấm vào khung để sửa hoặc xóa (chọn các thứ cần áp dụng), kéo chọn vùng trống hoặc bấm **+ Thêm khung giờ** để thêm.
+- **Lịch phát sóng** → tab **Khung phát sóng tham khảo**: khung mẫu theo tuần của từng kênh, tuần nào cũng như nhau. Khung này không giữ chỗ và không ảnh hưởng việc kiểm tra trùng giờ. Khung đổi màu theo trạng thái phiếu cùng chương trình có giờ phát chạm vào khung trong ngày đó; khung có phiếu hiện thêm **Mã phiếu** và **AssetForm ID**; bấm vào khung có màu để xem phiếu. Tab này chỉ để xem.
+- Sửa khung ở menu riêng **Sửa khung phát sóng**, chỉ admin và người được gán vai trò **Sửa khung** thấy menu này: bấm vào khung để sửa hoặc xóa (chọn các thứ cần áp dụng), kéo chọn vùng trống hoặc bấm **+ Thêm khung giờ** để thêm. Thuộc Ban Chương trình thôi thì không sửa được.
 - Trên phiếu, nút **Lấy từ khung** (cạnh *Giờ bắt đầu*) điền giờ theo khung; gõ giờ bằng tay vẫn được.
+
+**Quản lý phiếu** (người duyệt, MOD, admin): mỗi phiếu hiện chương trình, kênh, trạng thái, giờ phát, cột **ONAIR** (còn bao lâu đến giờ lên sóng, *Đang phát*, hoặc đã qua), người khởi tạo/cập nhật, người duyệt từng bước, các mốc thời gian và AssetForm ID. Số radio, Title Etere và MD5 xem trong phiếu hoặc file CSV xuất ra.
 
 **Mọi người:** **Lịch phát sóng** xem theo tuần/ngày/lịch biểu và theo kênh; bấm vào chương trình để xem chi tiết, nghe và tải mp3 (khi được phép).

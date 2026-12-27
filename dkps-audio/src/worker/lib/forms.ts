@@ -38,6 +38,10 @@ export function computeAir(date: string | null, time: string | null, durationSec
   return { start, end: durationSec && durationSec > 0 ? addSeconds(start, durationSec) : null };
 }
 
+export const RADIO_TYPE_LABEL: Record<string, string> = { thong_thuong: "Thông thường", truc_tiep: "Trực tiếp" };
+/** Phiếu trực tiếp: không upload mp3, thời lượng tính từ giờ kết thúc do người đăng ký nhập. */
+export const isLive = (f: { radio_type: string }) => f.radio_type === "truc_tiep";
+
 export const STATUS_LABEL: Record<string, string> = {
   nhap: "Nháp",
   cho_duyet_nd: "Chờ duyệt nội dung",
@@ -148,6 +152,7 @@ export interface FormRow {
   air_date: string | null;
   air_time: string | null;
   radio_no: string;
+  radio_type: string;
   duration_sec: number | null;
   air_start: string | null;
   air_end: string | null;
@@ -172,7 +177,7 @@ export interface FormRow {
 }
 
 export const FORM_COLS = `
-  f.seq, f.asset_form_id, f.channel_id, f.program_id, f.title, f.sapo, f.air_date, f.air_time, f.radio_no, f.duration_sec,
+  f.seq, f.asset_form_id, f.channel_id, f.program_id, f.title, f.sapo, f.air_date, f.air_time, f.radio_no, f.radio_type, f.duration_sec,
   f.air_start, f.air_end, f.status, f.content_approved, f.round, f.created_by, f.created_at, f.updated_by, f.updated_at, f.submitted_at,
   f.etere_asset_id, f.etere_title,
   c.name AS channel_name, c.code AS channel_code, p.name AS program_name, u.full_name AS creator_name, u.ds_ban AS creator_ban,
@@ -202,6 +207,7 @@ export function formDto(r: FormRow) {
     airDate: r.air_date,
     airTime: r.air_time,
     radioNo: r.radio_no ?? "",
+    radioType: r.radio_type,
     etereAssetId: r.etere_asset_id ?? "",
     etereTitle: r.etere_title ?? "",
     durationSec: r.duration_sec,

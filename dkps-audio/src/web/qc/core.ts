@@ -1,7 +1,7 @@
 // Kiểm tra kỹ thuật (QC) file mp3: viết lại từ bộ qc_kit (qc_check.py, QC_SPEC.md) để chạy trên trình duyệt.
 // Giữ NGUYÊN các ngưỡng và câu thông báo của kit; đổi ngưỡng thì phải nghiệm thu lại bằng bộ file thử của kit.
 // File này thuần tính toán (không đụng DOM, không import) nên chạy được cả trong Web Worker lẫn Node khi thử.
-// Mục thứ 6 (trùng nội dung theo MD5) do máy chủ tự đối chiếu: src/worker/lib/qc.ts.
+// Mục trùng nội dung (MD5) của kit không dùng: đài không cần kiểm trùng file.
 
 export const QC_CONFIG = {
   accepted: [

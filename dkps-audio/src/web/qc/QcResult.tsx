@@ -18,7 +18,6 @@ const CHECKS: [string, string, string][] = [
   ["phase", "Nghịch pha", "Âm thanh có thể mất khi phát mono, nhờ kỹ thuật kiểm tra 2 kênh ở đoạn đã nêu."],
   ["silence", "Khoảng trắng", "Cắt bỏ hoặc thu lại đoạn im lặng đã nêu."],
   ["channel_loss", "Mất kênh", "Một bên loa không có tiếng, kiểm tra lại đường thu hoặc bản mix."],
-  ["duplicate", "Trùng file", "File này đã gắn ở phiếu khác. Phát lại chương trình thì dùng Lịch phát lại của phiếu đó."],
 ];
 
 const STATUS_TAG: Record<QcStatus, { color: string; label: string }> = {

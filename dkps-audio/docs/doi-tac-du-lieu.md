@@ -97,7 +97,7 @@ Mỗi phần tử là một file **hiện tại** của phiếu (tối đa 2: k�
 | `contentHash` | `asset_files.dropbox_content_hash` | chuỗi | mã kiểm tra `content_hash` của Dropbox (**không phải** MD5) |
 | `uploadedBy` | `asset_files.uploaded_by` | chuỗi | tên đăng nhập người upload |
 | `uploadedAt` | `asset_files.uploaded_at` | giờ UTC | lúc upload |
-| `qcStatus` | `asset_files.qc_status` | chuỗi | kết quả kiểm tra kỹ thuật file mp3: `PASS`, `WARN` (đạt, có cảnh báo), `FAIL`, `ERROR` (không quét được), rỗng = chưa kiểm tra. Không gồm mục trùng file |
+| `qcStatus` | `asset_files.qc_status` | chuỗi | kết quả kiểm tra kỹ thuật file mp3: `PASS`, `WARN` (đạt, có cảnh báo), `FAIL`, `ERROR` (không quét được), rỗng = chưa kiểm tra |
 
 ### 2.4 Lịch phát lại: mảng `reruns[]`, bảng `reruns`
 

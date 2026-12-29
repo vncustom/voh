@@ -243,7 +243,7 @@ forms.get("/:id", async (c) => {
   }
   const tape = fileDto("tape");
   const qcRow = tape ? await tapeRow(c.env.DB, f.seq) : null;
-  const qc = qcRow ? { ...(await qcView(c.env.DB, qcRow)), canRun: canRunQc(me, qcRow) } : null;
+  const qc = qcRow ? { ...qcView(qcRow), canRun: canRunQc(me, qcRow) } : null;
   return c.json({
     form: {
       ...formDto(f),

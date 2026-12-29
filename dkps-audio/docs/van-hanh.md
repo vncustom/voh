@@ -115,13 +115,13 @@ Upload mp3 xong là trình duyệt tự kiểm tra (chạy nền, khoảng nửa
 | Nghịch pha | 2 kênh nghịch pha từ 1 giây |
 | Khoảng trắng | dưới −45 dBFS lâu hơn 7 giây |
 | Mất kênh | mất hẳn kênh L hoặc R lâu hơn 7 giây |
-| Trùng file | cùng MD5 với file của phiếu khác (phiếu đã hủy không tính; file upload trước được giữ) |
+
+Không kiểm trùng file: một file mp3 gắn được ở nhiều phiếu.
 
 - File **Không đạt**, **Không quét được** hoặc **chưa kiểm tra** thì không **Gửi duyệt phát sóng** được, người duyệt phát sóng cũng không bấm **Đạt** được (vẫn bấm *Không đạt* được). Áp dụng cả mp3 không bắt buộc của phiếu trực tiếp. Bước duyệt nội dung không bị chặn.
 - Đóng tab khi đang kiểm tra, hoặc file upload từ trước khi có QC: bấm **Kiểm tra QC** trên phiếu (người upload hoặc người duyệt; phải tải cả file một lần).
 - Cần Chrome hoặc Edge bản mới. Trình duyệt không hỗ trợ sẽ báo lỗi và file ở trạng thái chưa kiểm tra.
-- Cùng một file phát ở hai kênh bằng hai phiếu sẽ bị tính là trùng.
-- Việc kiểm tra chạy trên máy người dùng vì file không đi qua máy chủ; máy chủ tự xét trùng MD5 và chặn gửi/duyệt. Ngưỡng nằm ở `QC_CONFIG` trong `src/web/qc/core.ts`; đổi ngưỡng phải nghiệm thu lại bằng bộ file thử của kit và triển khai lại.
+- Việc kiểm tra chạy trên máy người dùng vì file không đi qua máy chủ; máy chủ chỉ kiểm lại hình dạng kết quả rồi chặn gửi/duyệt theo đó. Ngưỡng nằm ở `QC_CONFIG` trong `src/web/qc/core.ts`; đổi ngưỡng phải nghiệm thu lại bằng bộ file thử của kit và triển khai lại.
 
 ## 3b. API cho app của đối tác
 

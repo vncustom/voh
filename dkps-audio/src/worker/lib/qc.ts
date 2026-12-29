@@ -1,15 +1,15 @@
 // Kết quả QC của file tape. Trình duyệt chạy kiểm tra (src/web/qc) vì file không đi qua máy chủ; máy chủ
-// kiểm lại hình dạng dữ liệu, tự xét trùng file theo MD5 và chặn gửi / duyệt phát sóng khi file chưa đạt.
+// kiểm lại hình dạng dữ liệu và chặn gửi / duyệt phát sóng khi file chưa đạt.
 import { isReviewer } from "./forms";
 import type { SessionUser } from "../env";
 
 export type QcStatus = "PASS" | "WARN" | "FAIL" | "ERROR" | "SKIP";
 export interface QcCheck { status: QcStatus; message: string; issues: { type: string; start_sec: number; end_sec: number }[] }
 
-/** Các mục trình duyệt phải gửi đủ; mục thứ 6 "duplicate" do máy chủ tính. */
+/** Các mục trình duyệt phải gửi đủ. */
 const CHECKS = ["standard", "mp3_duration", "phase", "silence", "channel_loss"] as const;
 const CHECK_LABEL: Record<string, string> = {
-  standard: "định dạng", mp3_duration: "thời lượng", phase: "nghịch pha", silence: "khoảng trắng", channel_loss: "mất kênh", duplicate: "trùng file",
+  standard: "định dạng", mp3_duration: "thời lượng", phase: "nghịch pha", silence: "khoảng trắng", channel_loss: "mất kênh",
 };
 const RANK: Record<QcStatus, number> = { SKIP: 0, PASS: 0, WARN: 1, FAIL: 2, ERROR: 3 };
 const worst = (checks: QcCheck[]): QcStatus =>
@@ -34,38 +34,17 @@ export function parseReport(body: unknown): { status: QcStatus; json: string } |
   return { status: worst(Object.values(checks)), json: JSON.stringify({ info, checks }) };
 }
 
-export interface TapeQcRow { id: number; asset_seq: number; md5: string; qc_status: string; qc_json: string; uploaded_by: string }
+export interface TapeQcRow { id: number; qc_status: string; qc_json: string; uploaded_by: string }
 
 export const tapeRow = (db: D1Database, seq: number) =>
-  db.prepare("SELECT id, asset_seq, md5, qc_status, qc_json, uploaded_by FROM asset_files WHERE asset_seq = ? AND kind = 'tape' AND is_current = 1 AND status = 'ready'")
+  db.prepare("SELECT id, qc_status, qc_json, uploaded_by FROM asset_files WHERE asset_seq = ? AND kind = 'tape' AND is_current = 1 AND status = 'ready'")
     .bind(seq)
     .first<TapeQcRow>();
 
-/**
- * Phiếu khác đang giữ file cùng nội dung: file upload trước, hoặc phiếu kia đã gửi / qua duyệt phát sóng.
- * Phiếu đã hủy không tính.
- */
-async function duplicateOf(db: D1Database, f: TapeQcRow): Promise<string | null> {
-  if (!f.md5) return null;
-  const r = await db
-    .prepare(
-      `SELECT p.asset_form_id AS id FROM asset_files a JOIN asset_forms p ON p.seq = a.asset_seq
-        WHERE a.md5 = ? AND a.kind = 'tape' AND a.is_current = 1 AND a.status = 'ready' AND a.asset_seq <> ? AND p.status <> 'huy'
-          AND (a.id < ? OR p.status IN ('cho_duyet_ps','dat_chuan','hoan_thanh'))
-        ORDER BY a.id LIMIT 1`,
-    )
-    .bind(f.md5, f.asset_seq, f.id)
-    .first<{ id: string }>();
-  return r?.id ?? null;
-}
-
-/** Kết quả hiện hành của file (đủ 6 mục) và lý do chặn phát sóng nếu có. */
-export async function qcView(db: D1Database, f: TapeQcRow) {
+/** Kết quả hiện hành của file và lý do chặn phát sóng nếu có. */
+export function qcView(f: TapeQcRow) {
   const checks: Record<string, QcCheck> = f.qc_json ? (JSON.parse(f.qc_json) as { checks: Record<string, QcCheck> }).checks : {};
-  const other = await duplicateOf(db, f);
-  if (other) checks.duplicate = { status: "FAIL", message: `Trùng nội dung với phiếu ${other}`, issues: [] };
-  else if (f.qc_status) checks.duplicate = { status: "PASS", message: "Không trùng", issues: [] };
-  const status: QcStatus | "" = f.qc_status ? worst(Object.values(checks)) : other ? "FAIL" : "";
+  const status: QcStatus | "" = f.qc_status ? worst(Object.values(checks)) : "";
 
   let blocked: string | null = null;
   if (status === "") blocked = "File mp3 chưa được kiểm tra kỹ thuật (QC). Mở phiếu và bấm \"Kiểm tra QC\".";
@@ -85,5 +64,5 @@ export const canRunQc = (u: SessionUser, f: { uploaded_by: string }) => f.upload
 /** Lý do chặn phát sóng của file tape hiện tại; null nếu đạt hoặc phiếu không có file tape. */
 export async function qcBlock(db: D1Database, seq: number): Promise<string | null> {
   const f = await tapeRow(db, seq);
-  return f ? (await qcView(db, f)).blocked : null;
+  return f ? qcView(f).blocked : null;
 }

@@ -91,12 +91,14 @@ Duyệt **tuần tự**, 3 bước. Không ai được duyệt phiếu của ch�
 | 1 | Biên tập tạo phiếu, upload kịch bản (chưa cần mp3) | Nháp |
 | 2 | Biên tập **Gửi duyệt nội dung** | Chờ duyệt nội dung |
 | 3 | Duyệt nội dung (cùng Ban) bấm Đạt | Đã duyệt nội dung |
-| 4 | Biên tập upload mp3 (phiếu trực tiếp không cần), **Gửi duyệt phát sóng** | Chờ duyệt phát sóng |
+| 4 | Biên tập upload mp3 (phiếu trực tiếp không bắt buộc), **Gửi duyệt phát sóng** | Chờ duyệt phát sóng |
 | 5 | Người kiểm tra phát sóng của kênh đó bấm Đạt | Đạt chuẩn phát sóng |
 | 6 | Người duyệt phát sóng của kênh đó bấm Đạt | Hoàn thành |
 
 - **Không đạt** (bắt buộc nhận xét) → *Bị trả lại*. Bị trả ở bước 3: sửa mọi thứ rồi làm lại từ bước 2. Bị trả ở bước 5 hoặc 6: kịch bản giữ nguyên, chỉ thay mp3 / đổi kênh, giờ phát rồi làm lại từ bước 4.
-- **Thể loại radio** chọn trên phiếu, mặc định *Thông thường*. Phiếu *Trực tiếp* không upload mp3, người đăng ký nhập **Giờ kết thúc** (cần để giữ khung giờ và kiểm tra trùng); các bước duyệt giữ nguyên.
+- **Thể loại radio** chọn trên phiếu, mặc định *Thông thường*. Phiếu *Trực tiếp* không bắt buộc upload mp3, người đăng ký nhập **Giờ kết thúc** (cần để giữ khung giờ và kiểm tra trùng; file mp3 nếu có không đổi giờ này); các bước duyệt giữ nguyên.
+- **Cấp ID Etere:** nút trên phiếu (cần có kênh, chương trình, tiêu đề) lưu nháp và chuyển *AssetForm Status* thành *True* để app đối tác cấp AssetForm ID. Có ID (đối tác ghi hoặc MOD nhập) thì về *False* và nút bị khóa.
+- **Lịch phát lại:** ở cuối phiếu, người tạo (hoặc admin) đăng ký khi phiếu *Hoàn thành*. Giờ kết thúc = giờ phát + thời lượng phiếu. Lượt phát lại giữ khung giờ của kênh: không trùng phiếu khác và lượt phát lại khác, phải sau lượt phát đầu tiên.
 - Từ *Đã duyệt nội dung* trở đi Biên tập không đổi được chương trình, tiêu đề, giới thiệu và kịch bản. Cần sửa thì admin **Mở lại phiếu** (duyệt lại từ đầu).
 - **Khung giờ phát được giữ từ bước 4**: phiếu nào gửi duyệt phát sóng trước thì được giờ đó.
 - "Ban phụ trách" = `ds_vai_tro` là `truong_ban`, `pho_ban`, `truong_phong`, `pho_phong`, `GĐ Trung tâm` hoặc `Phó Giám đốc TT`: tự có quyền Duyệt nội dung cho Ban mình.
@@ -204,7 +206,7 @@ Cloudflare tự cấp chứng chỉ HTTPS. Sau đó có thể tắt địa chỉ
 **Biên tập:**
 
 1. Bấm **Upload** (hệ thống cấp mã `A<số>`) → điền kênh, chương trình, tiêu đề (≤ 22 từ), giới thiệu, ngày, giờ → upload kịch bản `.doc/.docx` → **Gửi duyệt nội dung**. Chưa cần file mp3. Phiếu trực tiếp: chọn **Thể loại radio** = *Trực tiếp* và nhập thêm **Giờ kết thúc**.
-2. Khi phiếu là *Đã duyệt nội dung* (xem ở **Phiếu của tôi**): upload file `.mp3` (thời lượng và MD5 tự điền) → **Gửi duyệt phát sóng**. Phiếu trực tiếp bỏ bước upload, chỉ bấm gửi.
+2. Khi phiếu là *Đã duyệt nội dung* (xem ở **Phiếu của tôi**): upload file `.mp3` (thời lượng và MD5 tự điền) → **Gửi duyệt phát sóng**. Phiếu trực tiếp không bắt buộc upload, có thể chỉ bấm gửi.
 
 Phải chọn kênh trước khi upload: tên file được gắn thêm `_kênh_ngàygiờ` (vd `tenchuongtrinh_fm999_20261217104810.mp3`, giờ Việt Nam); đổi kênh thì tên file đổi theo.
 Phiếu bị trả lại sẽ có nhận xét màu đỏ ở đầu phiếu: sửa rồi gửi lại. Bị trả ở bước phát sóng thì không phải duyệt nội dung lại.

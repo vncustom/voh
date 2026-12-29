@@ -15,7 +15,7 @@ interface Detail {
   id: string; channelName: string; programName: string; title: string; sapo: string; airDate: string | null; airTime: string | null; radioNo: string; radioType: string;
   durationSec: number | null; airEnd: string | null; status: string; round: number; creatorName: string; submittedAt: string;
   files: { script: FileInfo | null; tape: FileInfo | null }; reviews: Rev[];
-  etereAssetId: string; etereTitle: string; canEditEtere: boolean; mySlots: string[];
+  etereAssetId: string; etereTitle: string; assetFormStatus: boolean; canEditEtere: boolean; mySlots: string[];
 }
 interface Conflict { id: string; title: string }
 
@@ -104,6 +104,7 @@ export default function ReviewDetail() {
           <Descriptions.Item label="Người tạo">{f.creatorName}</Descriptions.Item>
           <Descriptions.Item label="AssetForm ID">{f.etereAssetId || "—"}</Descriptions.Item>
           <Descriptions.Item label="Title Etere">{f.etereTitle || "—"}</Descriptions.Item>
+          <Descriptions.Item label="AssetForm Status" span={2}>{f.assetFormStatus ? "True (đang chờ cấp ID)" : "False"}</Descriptions.Item>
           <Descriptions.Item label="Gửi duyệt lúc" span="filled">{fmtTime(f.submittedAt)}</Descriptions.Item>
           <Descriptions.Item label="Giới thiệu ngắn" span={2}><span style={{ whiteSpace: "pre-wrap" }}>{f.sapo}</span></Descriptions.Item>
         </Descriptions>
@@ -115,7 +116,7 @@ export default function ReviewDetail() {
         <Space orientation="vertical" size={12} style={{ width: "100%" }}>
           <div>
             <Typography.Text strong>File tape: </Typography.Text>
-            {live && <Typography.Text type="secondary">{f.files.tape ? "(phiếu trực tiếp, không dùng file đã upload trước đó) " : "Không cần (chương trình trực tiếp) "}</Typography.Text>}
+            {live && <Typography.Text type="secondary">{f.files.tape ? "(phiếu trực tiếp) " : "Không có (trực tiếp không bắt buộc) "}</Typography.Text>}
             {f.files.tape ? <><a href={`/api/files/${f.files.tape.id}/stream`} target="_blank" rel="noreferrer">{f.files.tape.name}</a> <Typography.Text type="secondary">({fmtSize(f.files.tape.size)})</Typography.Text></> : live ? null : "—"}
             {f.files.tape?.md5 && <div><Typography.Text type="secondary" copyable={{ text: f.files.tape.md5 }}>MD5: {f.files.tape.md5}</Typography.Text></div>}
             {f.files.tape && <div style={{ marginTop: 6 }}><WaveformPlayer key={f.files.tape.id} fileId={f.files.tape.id} size={f.files.tape.size} /></div>}

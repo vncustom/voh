@@ -10,6 +10,7 @@ Dùng từ dòng lệnh:
     python dkps_partner.py                # mở app giao diện
     python dkps_partner.py code           # in mã máy để gửi cho quản trị
     python dkps_partner.py list --missing
+    python dkps_partner.py list --cho-cap-id   # phiếu biên tập đã bấm "Cấp ID Etere", đang chờ cấp
     python dkps_partner.py get A12
     python dkps_partner.py watch          # chờ phiếu mới gửi duyệt nội dung (Ctrl+C để dừng)
     python dkps_partner.py set A12 --asset-id ET-000123 --title "Ban tin 6h"
@@ -185,19 +186,27 @@ class DkpsClient:
                     raise DkpsError(0, f"Không kết nối được: {e}") from None
             time.sleep(2 ** attempt)  # ghi lại cùng giá trị không gây tác dụng phụ nên thử lại an toàn
 
-    def forms(self, status="hoan_thanh", missing=False, channel=None, date_from=None, date_to=None):
-        """Duyệt qua mọi phiếu khớp bộ lọc (tự lật trang)."""
+    def forms(self, status="hoan_thanh", missing=False, channel=None, date_from=None, date_to=None, asset_form_status=False):
+        """Duyệt qua mọi phiếu khớp bộ lọc (tự lật trang).
+
+        asset_form_status=True: chỉ phiếu đang chờ cấp AssetForm ID (kể cả phiếu nháp); đặt status=None để lấy mọi trạng thái.
+        """
         # lấy hết rồi mới trả: ghi mã trong lúc lật trang với missing=1 sẽ làm lệch trang
         result, page = [], 1
         while True:
             r = self._request("GET", "/forms", {
                 "status": status, "missing": 1 if missing else None, "channel": channel,
                 "from": date_from, "to": date_to, "page": page, "pageSize": 200,
+                "assetFormStatus": 1 if asset_form_status else None,
             })
             result += r["forms"]
             if not r["forms"] or page * r["pageSize"] >= r["total"]:
                 return result
             page += 1
+
+    def id_requests(self, channel=None):
+        """Phiếu biên tập đã bấm "Cấp ID Etere" mà chưa có AssetForm ID. Ghi ID bằng set_etere thì phiếu rời danh sách."""
+        return self.forms(status=None, channel=channel, asset_form_status=True)
 
     def new_forms(self, after=None):
         """Phiếu vừa gửi duyệt nội dung kể từ cursor `after`. Trả về (danh sách phiếu, cursor mới).
@@ -229,6 +238,9 @@ class DkpsClient:
 def lookup_etere(form):
     """ĐỐI TÁC VIẾT PHẦN NÀY: tra hệ thống Etere để tìm phiếu tương ứng.
 
+    form["assetFormStatus"] = True: biên tập đang chờ cấp ID, hãy tạo asset trong Etere (phiếu nháp có thể chưa có
+    file mp3, ngày giờ phát) rồi trả về (asset_id, title).
+
     Trả về (asset_id, title), hoặc None nếu chưa có trong Etere.
     Gợi ý khóa đối chiếu: form["tapeFileName"] (tên file mp3, duy nhất theo kênh và giờ upload)
     hoặc form["tapeMd5"] (MD5 của nội dung file mp3).
@@ -237,9 +249,12 @@ def lookup_etere(form):
 
 
 def sync(client, write):
-    pending = client.forms(status="hoan_thanh", missing=True)
-    print(f"{len(pending)} phiếu đã hoàn thành chưa đủ mã Etere")
-    for form in pending:
+    asking = client.id_requests()
+    print(f"{len(asking)} phiếu đang chờ cấp AssetForm ID")
+    seen = {f["id"] for f in asking}
+    done = [f for f in client.forms(status="hoan_thanh", missing=True) if f["id"] not in seen]
+    print(f"{len(done)} phiếu đã hoàn thành chưa đủ mã Etere")
+    for form in asking + done:
         found = lookup_etere(form)
         if not found:
             print(f"  {form['id']}  chưa tìm thấy  ({form['tapeFileName']})")
@@ -285,8 +300,9 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     sub.add_parser("code", help="in mã máy để gửi cho quản trị đăng ký")
     p = sub.add_parser("list", help="liệt kê phiếu")
-    p.add_argument("--status", default="hoan_thanh",
-                   choices=["hoan_thanh", "dat_chuan", "cho_duyet_ps", "da_duyet_nd", "cho_duyet_nd", "tra_lai", "all"])
+    p.add_argument("--status", help="mặc định hoan_thanh (có --cho-cap-id thì mọi trạng thái)",
+                   choices=["hoan_thanh", "dat_chuan", "cho_duyet_ps", "da_duyet_nd", "cho_duyet_nd", "tra_lai", "nhap", "all"])
+    p.add_argument("--cho-cap-id", action="store_true", help="chỉ phiếu đang chờ cấp AssetForm ID")
     p.add_argument("--missing", action="store_true", help="chỉ phiếu chưa đủ mã Etere")
     p.add_argument("--channel", help="vd FM999")
     p.add_argument("--from", dest="date_from", help="ngày phát sóng từ, YYYY-MM-DD")
@@ -311,7 +327,8 @@ def main():
             return
         client = DkpsClient(os.environ.get("DKPS_URL") or DEFAULT_URL)
         if args.cmd == "list":
-            forms = client.forms(args.status, args.missing, args.channel, args.date_from, args.date_to)
+            status = args.status or (None if args.cho_cap_id else "hoan_thanh")
+            forms = client.forms(status, args.missing, args.channel, args.date_from, args.date_to, args.cho_cap_id)
             if args.json:
                 print(json.dumps(forms, ensure_ascii=False, indent=2))
             else:

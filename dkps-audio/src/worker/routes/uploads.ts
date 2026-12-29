@@ -20,7 +20,7 @@ const canUpload = (u: AppEnv["Variables"]["user"], f: FormRow, kind: "script" | 
 };
 const EDITABLE_SQL = {
   script: "(status = 'nhap' OR (status = 'tra_lai' AND content_approved = 0))",
-  tape: "status IN ('nhap','tra_lai','da_duyet_nd') AND radio_type <> 'truc_tiep'",
+  tape: "status IN ('nhap','tra_lai','da_duyet_nd')",
 } as const;
 
 interface SessionRow {
@@ -57,7 +57,6 @@ uploads.post("/start", async (c) => {
   const f = await c.env.DB.prepare(`${FORM_SELECT} WHERE f.seq = ?`).bind(seq).first<FormRow>();
   if (!f) return c.json({ error: "Không tìm thấy phiếu" }, 404);
   if (!canUpload(me, f, kind)) return c.json({ error: "Phiếu đã gửi duyệt hoặc bạn không có quyền upload" }, 403);
-  if (kind === "tape" && isLive(f)) return c.json({ error: "Phiếu trực tiếp không upload mp3" }, 409);
   if (!f.channel_code) return c.json({ error: "Chọn kênh sóng và lưu phiếu trước khi upload file" }, 400);
 
   // mỗi phiếu/loại file chỉ một phiên đang chạy: dọn phiên cũ
@@ -140,7 +139,6 @@ uploads.post("/:uploadId/finish", async (c) => {
 
   const f = await c.env.DB.prepare(`${FORM_SELECT} WHERE f.seq = ?`).bind(s.asset_seq).first<FormRow>();
   if (!f || !canUpload(me, f, s.kind)) return c.json({ error: "Phiếu đã gửi duyệt hoặc bạn không có quyền" }, 403);
-  if (s.kind === "tape" && isLive(f)) return c.json({ error: "Phiếu trực tiếp không upload mp3" }, 409);
   if (!f.channel_code) return c.json({ error: "Chọn kênh sóng và lưu phiếu trước khi upload file" }, 400);
 
   const last = await c.env.DB.prepare("SELECT COALESCE(MAX(version), 0) AS v FROM asset_files WHERE asset_seq = ? AND kind = ?")
@@ -179,7 +177,9 @@ uploads.post("/:uploadId/finish", async (c) => {
     return c.json({ error: problem }, 422);
   }
 
-  const air = s.kind === "tape" ? computeAir(f.air_date, f.air_time, durationSec) : { start: f.air_start, end: f.air_end };
+  // phiếu trực tiếp: giờ phát theo giờ kết thúc đã đăng ký, file mp3 (không bắt buộc) không đổi thời lượng phiếu
+  const tapeSetsTime = s.kind === "tape" && !isLive(f);
+  const air = tapeSetsTime ? computeAir(f.air_date, f.air_time, durationSec) : { start: f.air_start, end: f.air_end };
   // Ghi nhận chỉ khi phiếu vẫn còn sửa được: nếu vừa được gửi duyệt trong lúc upload thì file đã gắn phải giữ nguyên
   const editableSql = `EXISTS (SELECT 1 FROM asset_forms WHERE seq = ? AND ${EDITABLE_SQL[s.kind]})`;
   const stmts = [
@@ -190,10 +190,10 @@ uploads.post("/:uploadId/finish", async (c) => {
     ).bind(s.asset_seq, s.kind, version, s.original_name, fileName, storedPath, meta.size, meta.content_hash ?? "", durationSec, md5, me.username, now, s.asset_seq),
     c.env.DB.prepare("DELETE FROM upload_sessions WHERE id = ?").bind(s.id),
   ];
-  if (s.kind === "tape") {
+  if (tapeSetsTime) {
     stmts.push(
       c.env.DB.prepare(
-        `UPDATE asset_forms SET duration_sec = ?, air_start = ?, air_end = ?, updated_by = ?, updated_at = ? WHERE seq = ? AND ${EDITABLE_SQL.tape}`,
+        `UPDATE asset_forms SET duration_sec = ?, air_start = ?, air_end = ?, updated_by = ?, updated_at = ? WHERE seq = ? AND radio_type <> 'truc_tiep' AND ${EDITABLE_SQL.tape}`,
       ).bind(durationSec, air.start, air.end, me.username, now, s.asset_seq),
     );
   }

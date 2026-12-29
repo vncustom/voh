@@ -11,16 +11,17 @@ import { ScriptViewer } from "../ScriptViewer";
 import { md5OfStream } from "../md5";
 import { WaveformPlayer, computePeaks, savePeaks } from "../waveform";
 import FramePicker from "../FramePicker";
+import RerunCard, { type Rerun } from "../RerunCard";
 import { byName, frameQuery, weekdayOf, type FrameSlot } from "../frame";
 
 interface FileInfo { id: number; name: string; size: number; version: number; durationSec: number | null; uploadedAt: string; md5: string }
-interface Conflict { id: string; title: string; airStart: string; airEnd: string; status: string }
+interface Conflict { id: string; title: string; airStart: string; airEnd: string; status: string; rerun?: boolean }
 interface Review { round: number; slot: string; result: string; reviewerName: string; comment: string; reviewedAt: string }
 interface FormDetail {
   id: string; channelId: number | null; programId: number | null; title: string; sapo: string; airDate: string | null; airTime: string | null; radioNo: string; radioType: string;
   durationSec: number | null; airStart: string | null; airEnd: string | null; status: string; round: number; canEdit: boolean; editScope: "full" | "broadcast" | null;
   files: { script: FileInfo | null; tape: FileInfo | null }; reviews: Review[];
-  etereAssetId: string; etereTitle: string;
+  etereAssetId: string; etereTitle: string; assetFormStatus: boolean; canRerun: boolean; reruns: Rerun[];
 }
 interface Meta { channels: { id: number; name: string }[]; programs: { id: number; name: string; channelIds: number[] }[] }
 
@@ -47,6 +48,8 @@ export default function UploadForm() {
   const q = useQuery({
     queryKey: ["form", id],
     queryFn: () => api<{ form: FormDetail; conflicts: Conflict[] }>(`/api/forms/${id}`),
+    // đang chờ đối tác cấp AssetForm ID: tự hỏi lại để ID hiện lên mà không cần tải lại trang
+    refetchInterval: (query) => (query.state.data?.form.assetFormStatus ? 15_000 : false),
   });
   const meta = useQuery({ queryKey: ["meta"], queryFn: () => api<Meta>("/api/forms/meta"), staleTime: 300_000 });
   const f = q.data?.form;
@@ -124,6 +127,21 @@ export default function UploadForm() {
   }
 
   const saveBtn = useMutation({ mutationFn: save });
+  const requestEtere = useMutation({
+    mutationFn: async () => {
+      const v = form.getFieldsValue();
+      const missing = [!v.channelId && "Kênh sóng", !v.programId && "Tên chương trình", !v.title?.trim() && "Tiêu đề"].filter(Boolean);
+      if (missing.length) return void message.warning(`Cần nhập trước khi cấp ID: ${missing.join(", ")}`);
+      if (dirty && !(await save())) return;
+      await api(`/api/forms/${id}/request-etere`, { body: {} });
+      message.success("Đã lưu phiếu và gửi yêu cầu cấp ID Etere");
+      await refresh();
+    },
+    onError: async (e) => {
+      message.error((e as Error).message);
+      await refresh();
+    },
+  });
   const submit = useMutation({
     mutationFn: async () => {
       await form.validateFields();
@@ -236,7 +254,7 @@ export default function UploadForm() {
       </div>
 
       {!editable && <Alert type="info" showIcon title={f.status === "hoan_thanh" ? "Phiếu đã hoàn thành." : "Phiếu đang chờ duyệt hoặc đã đóng, không thể sửa."} />}
-      {broadcast && f.status === "da_duyet_nd" && <Alert type="success" showIcon title={live ? "Kịch bản đã được duyệt. Phiếu trực tiếp không cần mp3: kiểm tra giờ phát rồi bấm Gửi duyệt phát sóng." : "Kịch bản đã được duyệt. Upload file mp3 rồi bấm Gửi duyệt phát sóng."} />}
+      {broadcast && f.status === "da_duyet_nd" && <Alert type="success" showIcon title={live ? "Kịch bản đã được duyệt. Phiếu trực tiếp không bắt buộc mp3: kiểm tra giờ phát rồi bấm Gửi duyệt phát sóng." : "Kịch bản đã được duyệt. Upload file mp3 rồi bấm Gửi duyệt phát sóng."} />}
       {rejected.length > 0 && (
         <Alert
           type="error"
@@ -250,7 +268,7 @@ export default function UploadForm() {
           type="error"
           showIcon
           title="Trùng giờ phát sóng cùng kênh — không thể gửi duyệt phát sóng"
-          description={conflicts.map((c) => <div key={c.id}>{c.id} “{c.title}” {fmtAir(c.airStart)} – {hhmm(c.airEnd)} ({STATUS[c.status]?.label})</div>)}
+          description={conflicts.map((c) => <div key={c.id + c.airStart}>{c.id} “{c.title}” {fmtAir(c.airStart)} – {hhmm(c.airEnd)} ({c.rerun ? "phát lại" : STATUS[c.status]?.label})</div>)}
         />
       )}
 
@@ -326,6 +344,9 @@ export default function UploadForm() {
             )}
           </div>
           <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
+            <Form.Item label="AssetForm Status" style={{ flex: "1 1 120px" }}>
+              <Input readOnly value={f.assetFormStatus ? "True" : "False"} />
+            </Form.Item>
             <Form.Item label="AssetForm ID (MOD nhập)" style={{ flex: "1 1 200px" }}>
               <Input readOnly value={f.etereAssetId} placeholder="—" />
             </Form.Item>
@@ -334,9 +355,13 @@ export default function UploadForm() {
             </Form.Item>
           </div>
           {editable && (
-            <Button type="primary" ghost loading={saveBtn.isPending} onClick={() => saveBtn.mutate()} disabled={!dirty}>
-              {dirty ? "Lưu nháp" : "Đã lưu"}
-            </Button>
+            <Space wrap>
+              <Button type="primary" loading={requestEtere.isPending} onClick={() => requestEtere.mutate()} disabled={!!f.etereAssetId || f.assetFormStatus}>
+                Cấp ID Etere
+              </Button>
+              {dirty && <Button type="primary" ghost loading={saveBtn.isPending} onClick={() => saveBtn.mutate()}>Lưu nháp</Button>}
+              {f.assetFormStatus && <Typography.Text type="secondary">Đang chờ đối tác cấp AssetForm ID…</Typography.Text>}
+            </Space>
           )}
         </Form>
       </Card>
@@ -348,18 +373,12 @@ export default function UploadForm() {
             kind="script" title="File kịch bản (.doc, .docx — tối đa 5 MB)" required accept=".doc,.docx" formId={f.id}
             current={f.files.script} editable={full} beforeUpload={beforeUpload} onDone={async (r) => { setConflicts(r.conflicts); await refresh(); }}
           />
-          {live ? (
-            <div>
-              <Typography.Text strong>File tape (.mp3)</Typography.Text>
-              <div style={{ marginTop: 8 }}>
-                <Typography.Text type="secondary">Phiếu trực tiếp: không cần upload mp3.{f.files.tape ? ` File đã upload trước đó (${f.files.tape.name}) không được dùng.` : ""}</Typography.Text>
-              </div>
-            </div>
-          ) : <FileSlot
-            kind="tape" title={full ? "File tape (.mp3 — tối đa 500 MB, chưa bắt buộc khi gửi duyệt nội dung)" : "File tape (.mp3 — tối đa 500 MB)"}
-            required={!full} accept=".mp3,audio/mpeg" formId={f.id}
+          <FileSlot
+            kind="tape"
+            title={live ? "File tape (.mp3 — tối đa 500 MB, không bắt buộc với phiếu trực tiếp)" : full ? "File tape (.mp3 — tối đa 500 MB, chưa bắt buộc khi gửi duyệt nội dung)" : "File tape (.mp3 — tối đa 500 MB)"}
+            required={!full && !live} accept=".mp3,audio/mpeg" formId={f.id}
             current={f.files.tape} editable={editable} beforeUpload={beforeUpload} onDone={async (r) => { setConflicts(r.conflicts); await refresh(); }}
-          />}
+          />
         </div>
       </Card>
 
@@ -367,7 +386,7 @@ export default function UploadForm() {
         <Card title={full ? "3. Gửi duyệt nội dung" : "3. Gửi duyệt phát sóng"}>
           <Descriptions size="small" column={1} style={{ marginBottom: 12 }}>
             {full && <Descriptions.Item label="Kịch bản">{f.files.script ? "✔ Đã có" : "✘ Chưa có"}</Descriptions.Item>}
-            <Descriptions.Item label="File tape">{live ? "Không cần (trực tiếp)" : f.files.tape ? (f.files.tape.durationSec ? `✔ Đã có, ${fmtDuration(f.files.tape.durationSec)}` : "✘ Chưa đọc được thời lượng") : full ? "Chưa có (upload sau khi nội dung được duyệt cũng được)" : "✘ Chưa có"}</Descriptions.Item>
+            <Descriptions.Item label="File tape">{live ? (f.files.tape ? "✔ Đã có" : "Không bắt buộc (trực tiếp)") : f.files.tape ? (f.files.tape.durationSec ? `✔ Đã có, ${fmtDuration(f.files.tape.durationSec)}` : "✘ Chưa đọc được thời lượng") : full ? "Chưa có (upload sau khi nội dung được duyệt cũng được)" : "✘ Chưa có"}</Descriptions.Item>
             {live && <Descriptions.Item label="Giờ kết thúc">{endTime ? `✔ ${endTime.format("HH:mm")}` : "✘ Chưa nhập"}</Descriptions.Item>}
             {broadcast && <Descriptions.Item label="Trùng giờ">{conflicts.length ? "✘ Có trùng giờ cùng kênh" : "✔ Không"}</Descriptions.Item>}
           </Descriptions>
@@ -379,6 +398,8 @@ export default function UploadForm() {
           </Popconfirm>
         </Card>
       )}
+
+      <RerunCard formId={f.id} status={f.status} canRerun={f.canRerun} reruns={f.reruns} airEnd={f.airEnd} durationSec={f.durationSec} onChanged={() => refresh()} />
 
       {picker && <FramePicker {...picker} onPick={applySlot} onClose={() => setPicker(null)} />}
 

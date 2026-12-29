@@ -39,7 +39,7 @@ export function computeAir(date: string | null, time: string | null, durationSec
 }
 
 export const RADIO_TYPE_LABEL: Record<string, string> = { thong_thuong: "Thông thường", truc_tiep: "Trực tiếp" };
-/** Phiếu trực tiếp: không upload mp3, thời lượng tính từ giờ kết thúc do người đăng ký nhập. */
+/** Phiếu trực tiếp: mp3 không bắt buộc, thời lượng tính từ giờ kết thúc do người đăng ký nhập (không theo file). */
 export const isLive = (f: { radio_type: string }) => f.radio_type === "truc_tiep";
 
 export const STATUS_LABEL: Record<string, string> = {
@@ -114,6 +114,14 @@ export function editScope(u: SessionUser, f: { created_by: string; status: strin
 }
 export const canEdit = (u: SessionUser, f: { created_by: string; status: string; content_approved: number }) => editScope(u, f) !== null;
 
+/** Lịch phát lại: người tạo (hoặc admin) đăng ký khi phiếu đã hoàn thành. */
+export const canRerun = (u: SessionUser, f: { created_by: string; status: string }) =>
+  f.status === "hoan_thanh" && (u.roles.includes("admin") || f.created_by === u.username);
+
+/** Ghi mã Etere (?1 = AssetForm ID, ?2 = Title, ?3 = người ghi, ?4 = lúc ghi, ?5 = seq). Có AssetForm ID thì hết chờ cấp. */
+export const SET_ETERE_SQL = `UPDATE asset_forms SET etere_asset_id = ?1, etere_title = ?2,
+  asset_form_status = CASE WHEN ?1 <> '' THEN 0 ELSE asset_form_status END, updated_by = ?3, updated_at = ?4 WHERE seq = ?5`;
+
 export function safeFileName(name: string): string {
   const base = name
     .normalize("NFD")
@@ -174,12 +182,13 @@ export interface FormRow {
   creator_ban?: string | null;
   etere_asset_id: string;
   etere_title: string;
+  asset_form_status: number;
 }
 
 export const FORM_COLS = `
   f.seq, f.asset_form_id, f.channel_id, f.program_id, f.title, f.sapo, f.air_date, f.air_time, f.radio_no, f.radio_type, f.duration_sec,
   f.air_start, f.air_end, f.status, f.content_approved, f.round, f.created_by, f.created_at, f.updated_by, f.updated_at, f.submitted_at,
-  f.etere_asset_id, f.etere_title,
+  f.etere_asset_id, f.etere_title, f.asset_form_status,
   c.name AS channel_name, c.code AS channel_code, p.name AS program_name, u.full_name AS creator_name, u.ds_ban AS creator_ban,
   EXISTS (SELECT 1 FROM asset_files a WHERE a.asset_seq = f.seq AND a.kind = 'script' AND a.is_current = 1 AND a.status = 'ready') AS has_script,
   EXISTS (SELECT 1 FROM asset_files a WHERE a.asset_seq = f.seq AND a.kind = 'tape' AND a.is_current = 1 AND a.status = 'ready') AS has_tape,
@@ -210,6 +219,7 @@ export function formDto(r: FormRow) {
     radioType: r.radio_type,
     etereAssetId: r.etere_asset_id ?? "",
     etereTitle: r.etere_title ?? "",
+    assetFormStatus: !!r.asset_form_status,
     durationSec: r.duration_sec,
     airStart: r.air_start,
     airEnd: r.air_end,
@@ -234,23 +244,35 @@ export interface Conflict {
   airStart: string;
   airEnd: string;
   status: string;
+  rerun?: boolean;
 }
 
-/** Các phiếu khác cùng kênh đang chiếm giờ chồng lên [start, end). */
+/** Giờ kết thúc của một lượt phát lại (bảng reruns r, phiếu f): tính theo thời lượng hiện tại của phiếu. */
+export const RERUN_END_SQL = "datetime(r.air_start, '+' || f.duration_sec || ' seconds')";
+
+/**
+ * Các phiếu cùng kênh đang chiếm giờ chồng lên [start, end): giờ phát chính của phiếu khác và các lượt phát lại.
+ * rerunId: đang đăng ký / sửa lượt phát lại đó (0 = lượt mới) thì so cả với các lượt phát lại khác của chính phiếu này.
+ */
 export async function findConflicts(
   db: D1Database,
   channelId: number,
   start: string,
   end: string,
   excludeSeq: number,
+  rerunId?: number,
 ): Promise<Conflict[]> {
   const { results } = await db
     .prepare(
-      `SELECT asset_form_id AS id, title, air_start, air_end, status FROM asset_forms
-        WHERE channel_id = ? AND seq <> ? AND status IN ${OCCUPYING_SQL} AND air_start < ? AND air_end > ?
+      `SELECT asset_form_id AS id, title, air_start, air_end, status, 0 AS rerun FROM asset_forms
+        WHERE channel_id = ?1 AND seq <> ?2 AND status IN ${OCCUPYING_SQL} AND air_start < ?3 AND air_end > ?4
+       UNION ALL
+       SELECT f.asset_form_id, f.title, r.air_start, ${RERUN_END_SQL}, f.status, 1 FROM reruns r JOIN asset_forms f ON f.seq = r.asset_seq
+        WHERE f.channel_id = ?1 AND f.status <> 'huy' AND ${rerunId === undefined ? "r.asset_seq <> ?2" : "r.id <> ?5"}
+          AND r.air_start < ?3 AND ${RERUN_END_SQL} > ?4
         ORDER BY air_start LIMIT 5`,
     )
-    .bind(channelId, excludeSeq, end, start)
-    .all<{ id: string; title: string; air_start: string; air_end: string; status: string }>();
-  return results.map((r) => ({ id: r.id, title: r.title, airStart: r.air_start, airEnd: r.air_end, status: r.status }));
+    .bind(channelId, excludeSeq, end, start, ...(rerunId === undefined ? [] : [rerunId]))
+    .all<{ id: string; title: string; air_start: string; air_end: string; status: string; rerun: number }>();
+  return results.map((r) => ({ id: r.id, title: r.title, airStart: r.air_start, airEnd: r.air_end, status: r.status, rerun: !!r.rerun }));
 }

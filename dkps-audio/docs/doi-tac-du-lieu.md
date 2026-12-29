@@ -11,6 +11,8 @@ Tài liệu này liệt kê **toàn bộ** trường mà app của đối tác �
 | `GET /api/partner/v1/forms/{id}` | một phiếu |
 | `PATCH /api/partner/v1/forms/{id}/etere` | ghi 2 trường Etere |
 
+Lấy các phiếu đang chờ cấp AssetForm ID: `GET /api/partner/v1/forms?assetFormStatus=1` ([cách dùng](doi-tac-api.md#45-cấp-assetform-id-theo-yêu-cầu)).
+
 Cột **Trường JSON** là tên app nhận được; cột **Bảng.cột** là nơi lưu trong cơ sở dữ liệu.
 
 ## 1. Ghi được (chỉ 2 trường)
@@ -25,15 +27,16 @@ Gửi `""` để xóa; trường không gửi được giữ nguyên. Trường 
 Khi giá trị thay đổi, hệ thống **tự ghi thêm** (đối tác không điều khiển được):
 
 - `asset_forms.updated_by` = `partner`, `asset_forms.updated_at` = thời điểm ghi;
+- `asset_forms.asset_form_status` về `false` khi `etereAssetId` có giá trị (hết chờ cấp ID, nút *Cấp ID Etere* trên web bị khóa);
 - một dòng nhật ký (`audit_log`) kèm tên máy.
 
 Ngoài ra mỗi lời gọi cập nhật `partner_devices.last_seen_at` và `last_ip` (để quản trị theo dõi).
 
 ## 2. Đọc được
 
-Chỉ các phiếu **đã gửi duyệt** (xem [trạng thái](#31-trạng-thái-phiếu-status)). Phiếu *Nháp* và *Đã hủy* không đọc được.
+Các phiếu **đã gửi duyệt** (xem [trạng thái](#31-trạng-thái-phiếu-status)), và phiếu *Nháp* mà biên tập đã bấm **Cấp ID Etere** (đang chờ cấp hoặc đã cấp). Phiếu *Nháp* khác và phiếu *Đã hủy* không đọc được.
 
-### 2.1 Phiếu: bảng `asset_forms` (đủ 23 cột)
+### 2.1 Phiếu: bảng `asset_forms` (đủ 24 cột)
 
 | Trường JSON | Bảng.cột | Kiểu | Ý nghĩa |
 |---|---|---|---|
@@ -60,6 +63,7 @@ Chỉ các phiếu **đã gửi duyệt** (xem [trạng thái](#31-trạng-thái
 | `updatedAt` | `asset_forms.updated_at` | giờ UTC | lần sửa cuối |
 | `etereAssetId` | `asset_forms.etere_asset_id` | chuỗi | AssetForm ID (rỗng nếu chưa nhập) |
 | `etereTitle` | `asset_forms.etere_title` | chuỗi | Title Etere (rỗng nếu chưa nhập) |
+| `assetFormStatus` | `asset_forms.asset_form_status` | đúng/sai | *AssetForm Status*: `true` = biên tập đang chờ cấp AssetForm ID; `false` = không yêu cầu hoặc đã cấp |
 
 ### 2.2 Trường lấy từ bảng liên quan
 
@@ -94,7 +98,19 @@ Mỗi phần tử là một file **hiện tại** của phiếu (tối đa 2: k�
 | `uploadedBy` | `asset_files.uploaded_by` | chuỗi | tên đăng nhập người upload |
 | `uploadedAt` | `asset_files.uploaded_at` | giờ UTC | lúc upload |
 
-### 2.4 Lịch sử duyệt: mảng `reviews[]`, bảng `reviews`
+### 2.4 Lịch phát lại: mảng `reruns[]`, bảng `reruns`
+
+Chỉ phiếu *Hoàn thành* đăng ký được; rỗng nếu chưa đăng ký. Xếp theo giờ phát.
+
+| Trường JSON | Bảng.cột | Kiểu | Ý nghĩa |
+|---|---|---|---|
+| `id` | `reruns.id` | số | số của lượt phát lại |
+| `airDate` | `reruns.air_date` | `YYYY-MM-DD` | ngày phát lại, giờ Việt Nam |
+| `airTime` | `reruns.air_time` | `HH:MM` | giờ bắt đầu |
+| `airStart` | `reruns.air_start` | `YYYY-MM-DD HH:MM:SS` | bắt đầu phát lại |
+| `airEnd` | (tính từ `airStart` + `durationSec`) | `YYYY-MM-DD HH:MM:SS` hoặc `null` | kết thúc |
+
+### 2.5 Lịch sử duyệt: mảng `reviews[]`, bảng `reviews`
 
 Gồm mọi lần duyệt của phiếu, xếp theo `round` rồi theo thứ tự bước.
 
@@ -120,8 +136,9 @@ Gồm mọi lần duyệt của phiếu, xếp theo `round` rồi theo thứ t�
 | `dat_chuan` | Đạt chuẩn phát sóng | đã kiểm tra, chờ duyệt phát sóng |
 | `hoan_thanh` | Hoàn thành | đã duyệt xong |
 | `tra_lai` | Bị trả lại | chờ biên tập sửa |
+| `nhap` | Nháp | chỉ đọc được khi biên tập đã bấm *Cấp ID Etere*; nhiều trường có thể còn trống |
 
-`GET /forms` mặc định chỉ trả phiếu `hoan_thanh`; thêm `?status=all` để lấy mọi trạng thái ở bảng trên.
+`GET /forms` mặc định chỉ trả phiếu `hoan_thanh`; thêm `?status=all` để lấy mọi trạng thái ở bảng trên trừ `nhap` (phiếu nháp: `?status=nhap` hoặc `?assetFormStatus=1`).
 
 ### 3.2 Bước duyệt và kết quả
 
@@ -134,7 +151,7 @@ Gồm mọi lần duyệt của phiếu, xếp theo `round` rồi theo thứ t�
 ## 4. Không đọc được
 
 - Nội dung file mp3 và kịch bản (không tải được qua API); đường dẫn lưu file (`asset_files.dropbox_path`); dữ liệu sóng âm (`asset_files.peaks`).
-- Phiếu nháp và phiếu đã hủy.
+- Phiếu nháp chưa yêu cầu cấp ID, và phiếu đã hủy.
 - Tài khoản người dùng ngoài họ tên, tên đăng nhập và Ban như trên: **không** có email, số điện thoại, vai trò, mật khẩu.
 - Khung phát sóng tham khảo, nhật ký hoạt động, danh sách máy đối tác.
 
@@ -178,6 +195,10 @@ Gồm mọi lần duyệt của phiếu, xếp theo `round` rồi theo thứ t�
     "scriptFileName": "tu_van_phap_luat_fm999_20270104090500.docx",
     "etereAssetId": "",
     "etereTitle": "",
+    "assetFormStatus": false,
+    "reruns": [
+      { "id": 3, "airDate": "2027-01-07", "airTime": "20:00", "airStart": "2027-01-07 20:00:00", "airEnd": "2027-01-07 20:30:00" }
+    ],
     "files": [
       {
         "id": 31, "kind": "script", "version": 1,
@@ -206,5 +227,5 @@ Gồm mọi lần duyệt của phiếu, xếp theo `round` rồi theo thứ t�
 - App nên **bỏ qua trường lạ**: hệ thống có thể thêm trường mới, nhưng không đổi tên trường đã có.
 - Chuỗi là UTF-8, có dấu tiếng Việt.
 - `air*` là giờ Việt Nam; các trường `...At` là giờ UTC (ISO 8601).
-- Phiếu `radioType` = `truc_tiep` không cần file mp3: đừng chờ `tapeMd5`, và bỏ qua file mp3 nếu có (upload trước khi đổi sang trực tiếp).
+- Phiếu `radioType` = `truc_tiep` không bắt buộc file mp3: đừng chờ `tapeMd5`. Nếu có file thì `durationSec` và `airEnd` vẫn theo giờ kết thúc đã đăng ký, không theo file.
 - Trường chưa có giá trị là chuỗi rỗng `""` hoặc `null` như ghi ở trên.

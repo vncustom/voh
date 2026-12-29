@@ -2,7 +2,7 @@
 
 Địa chỉ gốc của API: `https://dkps-audio.htv-voh.workers.dev/api/partner/v1`
 
-App của bạn (giao diện tùy bạn) **đọc được** mọi trường của các phiếu đã gửi duyệt (danh sách đầy đủ kèm tên cột: [doi-tac-du-lieu.md](doi-tac-du-lieu.md)) và **chỉ ghi được** 2 trường: `etereAssetId` (ô *AssetForm ID*) và `etereTitle` (ô *Title Etere*). Không tải được file mp3 / kịch bản.
+App của bạn (giao diện tùy bạn) **đọc được** mọi trường của các phiếu đã gửi duyệt và phiếu nháp đang xin cấp AssetForm ID (danh sách đầy đủ kèm tên cột: [doi-tac-du-lieu.md](doi-tac-du-lieu.md)) và **chỉ ghi được** 2 trường: `etereAssetId` (ô *AssetForm ID*) và `etereTitle` (ô *Title Etere*). Không tải được file mp3 / kịch bản.
 
 ## Việc cần làm
 
@@ -211,7 +211,8 @@ Phiếu đã ghi đủ 2 trường sẽ không còn xuất hiện ở bước 1.
 
 | Tham số | Ý nghĩa | Mặc định |
 |---|---|---|
-| `status` | một trạng thái ở bảng dưới, hoặc `all` | `hoan_thanh` |
+| `status` | một trạng thái ở bảng dưới, hoặc `all` (mọi phiếu đã gửi duyệt) | `hoan_thanh` |
+| `assetFormStatus` | `1` = chỉ phiếu [đang chờ cấp AssetForm ID](#45-cấp-assetform-id-theo-yêu-cầu); không gửi `status` thì lấy mọi trạng thái, kể cả nháp | |
 | `missing` | `1` = chỉ phiếu còn thiếu ít nhất một trong 2 mã | |
 | `channel` | `FM999`, `FM956`, `FM877`, `FM925`, `AM610` | mọi kênh |
 | `from`, `to` | ngày phát sóng, `YYYY-MM-DD` (tính cả 2 đầu) | |
@@ -227,6 +228,9 @@ Trạng thái phiếu, theo thứ tự quy trình:
 | `dat_chuan` | Đạt chuẩn phát sóng, chờ duyệt phát sóng | có |
 | `hoan_thanh` | Hoàn thành | có |
 | `tra_lai` | Bị trả lại | tùy bước bị trả |
+| `nhap` | Nháp, biên tập đã bấm *Cấp ID Etere* | có thể chưa có |
+
+Cột file mp3 áp dụng cho phiếu thông thường; phiếu trực tiếp có thể có hoặc không ở mọi trạng thái.
 
 Kết quả xếp theo giờ phát sóng:
 
@@ -264,13 +268,16 @@ Khi lật trang với `missing=1`: phiếu vừa ghi mã sẽ rời danh sách l
     "tapeFileName": "tu_van_phap_luat_fm999_20270104091000.mp3",
     "scriptFileName": "tu_van_phap_luat_fm999_20270104090500.docx",
     "etereAssetId": "",
-    "etereTitle": ""
+    "etereTitle": "",
+    "assetFormStatus": false
   }
 }
 ```
 
 - `airDate`, `airTime`, `airStart`, `airEnd`: **giờ Việt Nam**. `submittedAt`, `updatedAt`: giờ **UTC**.
-- `radioType`: `thong_thuong` hoặc `truc_tiep`. Phiếu **trực tiếp** không có file mp3 ở mọi trạng thái; `durationSec` và `airEnd` lấy theo giờ kết thúc đã đăng ký.
+- `radioType`: `thong_thuong` hoặc `truc_tiep`. Phiếu **trực tiếp** không bắt buộc file mp3; `durationSec` và `airEnd` lấy theo giờ kết thúc đã đăng ký.
+- `assetFormStatus`: `true` = biên tập đang chờ cấp AssetForm ID ([mục 4.5](#45-cấp-assetform-id-theo-yêu-cầu)).
+- `reruns[]`: lịch phát lại của phiếu đã hoàn thành ([cấu trúc](doi-tac-du-lieu.md#24-lịch-phát-lại-mảng-reruns-bảng-reruns)).
 - `tapeMd5`: MD5 (32 ký tự hex) của file mp3, dùng để đối chiếu file sau khi chép. Rỗng nếu chưa có mp3 hoặc file upload trước khi hệ thống có trường này.
 - `id` là mã phiếu của hệ thống đăng ký, **khác** với *AssetForm ID* (`etereAssetId`).
 - Một số trường có thể rỗng hoặc `null` (ví dụ `durationSec`, `airStart` của phiếu bị trả lại).
@@ -289,7 +296,7 @@ Khi lật trang với `missing=1`: phiếu vừa ghi mã sẽ rời danh sách l
 - Gọi lại với cùng giá trị là an toàn (`"changed": false`).
 
 ```json
-{ "ok": true, "changed": true, "id": "A12", "etereAssetId": "ET-000123", "etereTitle": "Ban tin 6h" }
+{ "ok": true, "changed": true, "id": "A12", "etereAssetId": "ET-000123", "etereTitle": "Ban tin 6h", "assetFormStatus": false }
 ```
 
 ### 4.4 Phiếu mới gửi duyệt: `GET /forms/new`
@@ -326,6 +333,25 @@ Thử bằng app mẫu (cần máy đã đăng ký):
 python dkps_partner.py watch
 ```
 
+### 4.5 Cấp AssetForm ID theo yêu cầu
+
+Biên tập bấm **Cấp ID Etere** trên web: phiếu được lưu và có `assetFormStatus` = `true`, kể cả khi còn là phiếu nháp.
+
+1. Hỏi lặp lại (15-30 giây một lần): `GET /forms?assetFormStatus=1`.
+2. Với mỗi phiếu, tạo asset trong Etere rồi ghi: `PATCH /forms/{id}/etere` với `etereAssetId` (và `etereTitle`).
+3. Ghi `etereAssetId` khác rỗng thì `assetFormStatus` về `false`, phiếu rời danh sách và web khóa nút *Cấp ID Etere*.
+
+Lưu ý:
+
+- Phiếu lúc này chắc chắn có kênh, chương trình, tiêu đề; ngày giờ phát, giới thiệu, file mp3 **có thể chưa có** và biên tập còn sửa tiếp được. Khóa đối chiếu là `id`.
+- Chỉ ghi `etereTitle` (không kèm ID) thì phiếu vẫn ở trạng thái chờ.
+- Phiếu có thể bị hủy trước khi bạn ghi: `PATCH` trả 404, bỏ qua.
+- `GET /forms/new` **không** báo các yêu cầu này; nó chỉ báo lần gửi duyệt nội dung.
+
+```powershell
+python dkps_partner.py list --cho-cap-id
+```
+
 ## 5. Mã lỗi
 
 Lỗi trả về dạng `{ "error": "mô tả" }`.
@@ -338,10 +364,10 @@ Lỗi trả về dạng `{ "error": "mô tả" }`.
 | 401 `Giờ trên máy lệch quá 5 phút…` | đồng hồ máy sai | báo người dùng chỉnh giờ Windows |
 | 401 `Chữ ký không hợp lệ` | chuỗi ký khác với lời gọi thực, hoặc chữ ký dạng DER | xem mục 2 |
 | 403 (không phải JSON, mã 1010) | Cloudflare chặn User-Agent | đặt `User-Agent` riêng |
-| 404 | không có phiếu, hoặc phiếu còn nháp / đã hủy | bỏ qua phiếu đó |
+| 404 | không có phiếu, phiếu nháp chưa xin cấp ID, hoặc đã hủy | bỏ qua phiếu đó |
 | 500, 502, 504 | lỗi tạm thời | thử lại sau, giãn dần thời gian |
 
-Đừng gọi dồn dập: hệ thống chạy gói có giới hạn số lời gọi mỗi ngày. Lấy danh sách thì 5 phút một lần là đủ; riêng `GET /forms/new` thì 15-30 giây.
+Đừng gọi dồn dập: hệ thống chạy gói có giới hạn số lời gọi mỗi ngày. Lấy danh sách thì 5 phút một lần là đủ; riêng `GET /forms/new` và `GET /forms?assetFormStatus=1` thì 15-30 giây.
 
 ## 6. Kiểm tra trước khi dùng thật
 
@@ -362,7 +388,7 @@ Trong thư mục [`partner`](../partner) có app mẫu viết bằng Python đ�
 | File | Nội dung |
 |---|---|
 | `dkps_partner.py` | khóa máy, ký, gọi API, chế độ dòng lệnh |
-| `dkps_partner_gui.pyw` | giao diện tìm phiếu theo khoảng ngày và kênh, ghi mã, **Xuất Excel** (chọn cột; mặc định là bản lịch phát sóng trình ký) (bấm đúp để mở, nút **Sao chép mã máy**) |
+| `dkps_partner_gui.pyw` | giao diện tìm phiếu theo khoảng ngày và kênh, nút **Phiếu chờ cấp ID**, ghi mã, **Xuất Excel** (chọn cột; mặc định là bản lịch phát sóng trình ký) (bấm đúp để mở, nút **Sao chép mã máy**) |
 
 ```powershell
 python dkps_partner.py code

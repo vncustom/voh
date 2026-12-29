@@ -37,11 +37,13 @@ STATUSES = {
     "Tất cả": "all",
 }
 STATUS_LABEL = {v: k for k, v in STATUSES.items()}
+STATUS_LABEL["nhap"] = "Nháp"  # chỉ gặp ở danh sách phiếu chờ cấp ID
 
 # (tên trường API, tiêu đề, độ rộng cột)
 FIELDS = [
     ("id", "Mã phiếu", 70),
     ("status", "Trạng thái", 140),
+    ("assetFormStatus", "Chờ cấp ID", 80),
     ("airDate", "Ngày phát", 85),
     ("airTime", "Giờ phát", 65),
     ("airEnd", "Kết thúc", 70),
@@ -196,6 +198,7 @@ def display(form):
     """Đổi giá trị API sang dạng dễ đọc. Ngày giờ phát là giờ VN, giờ gửi/cập nhật từ UTC đổi sang giờ VN."""
     out = {key: "" if form.get(key) is None else str(form.get(key)) for key, _, _ in FIELDS}
     out["status"] = STATUS_LABEL.get(out["status"], out["status"])
+    out["assetFormStatus"] = "Đang chờ" if form.get("assetFormStatus") else ""
     if out["airDate"]:
         out["airDate"] = "/".join(reversed(out["airDate"].split("-")))
     out["airEnd"] = out["airEnd"][11:19]
@@ -283,6 +286,8 @@ class App:
         self.btn_search.pack(side="left", padx=px(10))
         self.btn_export = ttk.Button(opts, text="Xuất Excel…", command=self.choose_export, state="disabled")
         self.btn_export.pack(side="left")
+        self.btn_requests = ttk.Button(dates, text="Phiếu chờ cấp ID", command=self.search_requests)
+        self.btn_requests.pack(side="left", padx=px(10))
 
         panes = ttk.PanedWindow(self.root, orient="vertical")
         panes.grid(row=2, column=0, sticky="nsew", padx=px(8))
@@ -348,8 +353,9 @@ class App:
         self.busy = busy
         self.root.configure(cursor="watch" if busy else "")
         self.btn_search.configure(state="disabled" if busy else "normal")
+        self.btn_requests.configure(state="disabled" if busy else "normal")
         self.btn_save.configure(state="disabled" if busy or not self.selected() else "normal")
-        self.btn_export.configure(state="disabled" if busy or not self.rows else "normal")
+        self.btn_export.configure(state="disabled" if busy or not self.rows or not self.searched else "normal")
 
     def run_bg(self, work, done, waiting):
         """Gọi API ở luồng phụ để cửa sổ không bị đứng; kết quả xử lý ở luồng giao diện."""
@@ -452,6 +458,27 @@ class App:
 
         self.run_bg(lambda: client.forms(**query), done, "Đang tìm…")
 
+    def search_requests(self):
+        """Phiếu biên tập đã bấm "Cấp ID Etere": mọi ngày, mọi trạng thái, chỉ lọc theo kênh."""
+        if self.busy:
+            return
+        try:
+            client = self.client()
+        except Exception as e:
+            self.error(e)
+            return
+        channel = CHANNELS[self.v_channel.get()]
+
+        def done(forms):
+            self.searched = None  # danh sách việc cần làm, không phải lịch phát sóng: không xuất Excel
+            self.fill(forms)
+            self.status.set(
+                f"{len(forms)} phiếu đang chờ cấp ID. Chọn phiếu, nhập AssetForm ID rồi bấm Ghi mã Etere."
+                if forms else "Không có phiếu nào đang chờ cấp ID."
+            )
+
+        self.run_bg(lambda: client.id_requests(channel), done, "Đang tìm phiếu chờ cấp ID…")
+
     def fill(self, forms):
         keep = self.tree.selection()
         self.tree.delete(*self.tree.get_children())
@@ -460,7 +487,7 @@ class App:
             self.tree.insert("", "end", iid=form["id"], values=self.row_values(form))
         if forms:
             self.tree.selection_set(keep[0] if keep and keep[0] in self.rows else forms[0]["id"])
-        self.btn_export.configure(state="normal" if forms else "disabled")
+        self.btn_export.configure(state="normal" if forms and self.searched else "disabled")
         self.show_detail()
 
     # ---- xuất Excel ----
@@ -567,6 +594,7 @@ class App:
 
         def done(saved):
             form["etereAssetId"], form["etereTitle"] = saved["etereAssetId"], saved["etereTitle"]
+            form["assetFormStatus"] = saved.get("assetFormStatus", False)
             if self.rows.get(form_id) is form:
                 self.tree.item(form_id, values=self.row_values(form))
                 if self.selected() is form:

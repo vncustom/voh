@@ -2,7 +2,7 @@ import { Hono, type Context } from "hono";
 import { UPLOAD_ROLES, type AppEnv } from "../env";
 import { auditStmt, authRequired, csrf, nowIso, requireRole } from "../middleware";
 import {
-  FORM_FROM, FORM_SELECT, RADIO_TYPE_LABEL, STATUS_LABEL, isLive, canEdit, canEditEtere, canView, editScope, isReviewer, computeAir, countWords, findConflicts, formDto,
+  FORM_FROM, FORM_SELECT, RADIO_TYPE_LABEL, RERUN_END_SQL, SET_ETERE_SQL, STATUS_LABEL, addSeconds, isLive, canEdit, canEditEtere, canRerun, canView, editScope, isReviewer, computeAir, countWords, findConflicts, formDto,
   isValidDate, isValidTime, parseFormId, slotsFor, suffixedName, todayVN, type FormRow,
 } from "../lib/forms";
 import { hasChannelReviewer, hasContentApprover } from "../lib/org";
@@ -216,7 +216,7 @@ forms.get("/:id", async (c) => {
   if (!f) return c.json({ error: "Không tìm thấy phiếu" }, 404);
   if (!canView(me, f)) return c.json({ error: "forbidden" }, 403);
 
-  const [files, reviews] = await c.env.DB.batch([
+  const [files, reviews, reruns] = await c.env.DB.batch([
     c.env.DB.prepare(
       `SELECT id, kind, version, COALESCE(NULLIF(file_name, ''), original_name) AS name, size_bytes, duration_sec, md5, uploaded_by, uploaded_at
          FROM asset_files WHERE asset_seq = ? AND is_current = 1 AND status = 'ready'`,
@@ -224,6 +224,10 @@ forms.get("/:id", async (c) => {
     c.env.DB.prepare(
       `SELECT r.round, r.slot, r.result, r.reviewer, COALESCE(u.full_name, r.reviewer) AS reviewer_name, r.comment, r.reviewed_at
          FROM reviews r LEFT JOIN users u ON u.username = r.reviewer WHERE r.asset_seq = ? ORDER BY r.round, r.slot`,
+    ).bind(f.seq),
+    c.env.DB.prepare(
+      `SELECT r.id, r.air_date, r.air_time, ${RERUN_END_SQL} AS air_end FROM reruns r JOIN asset_forms f ON f.seq = r.asset_seq
+        WHERE r.asset_seq = ? ORDER BY r.air_start`,
     ).bind(f.seq),
   ]);
   const fileDto = (kind: string) => {
@@ -243,6 +247,10 @@ forms.get("/:id", async (c) => {
       editScope: editScope(me, f),
       canEditEtere: canEditEtere(me, f),
       mySlots: slotsFor(me, f),
+      canRerun: canRerun(me, f),
+      reruns: (reruns.results as { id: number; air_date: string; air_time: string; air_end: string | null }[]).map((r) => ({
+        id: r.id, airDate: r.air_date, airTime: r.air_time, airEnd: r.air_end,
+      })),
       files: { script: fileDto("script"), tape: fileDto("tape") },
       reviews: (reviews.results as Record<string, unknown>[]).map((r) => ({
         round: r.round, slot: r.slot, result: r.result, reviewer: r.reviewer, reviewerName: r.reviewer_name, comment: r.comment, reviewedAt: r.reviewed_at,
@@ -409,11 +417,105 @@ forms.patch("/:id/etere", requireRole("mod"), async (c) => {
   const assetId = str(b.etereAssetId, 100);
   const title = str(b.etereTitle, 300);
   await c.env.DB.batch([
-    c.env.DB.prepare("UPDATE asset_forms SET etere_asset_id = ?, etere_title = ?, updated_by = ?, updated_at = ? WHERE seq = ?").bind(
-      assetId, title, me.username, nowIso(), f.seq,
-    ),
+    c.env.DB.prepare(SET_ETERE_SQL).bind(assetId, title, me.username, nowIso(), f.seq),
     auditStmt(c.env.DB, me.username, "form_etere", "form", f.asset_form_id, { assetId, title }),
   ]);
+  return c.json({ ok: true });
+});
+
+// ---- Cấp ID Etere: đánh dấu phiếu chờ app đối tác cấp AssetForm ID (web lưu nháp trước khi gọi) ----------
+forms.post("/:id/request-etere", requireRole(...UPLOAD_ROLES), async (c) => {
+  const me = c.get("user");
+  const f = await loadForm(c, c.req.param("id"));
+  if (!f) return c.json({ error: "Không tìm thấy phiếu" }, 404);
+  if (!canEdit(me, f)) return c.json({ error: "Phiếu đã gửi duyệt hoặc bạn không có quyền" }, 403);
+  if (f.etere_asset_id) return c.json({ error: "Phiếu đã có AssetForm ID, không cấp ID mới" }, 409);
+  const missing = [!f.channel_id && "Kênh sóng", !f.program_id && "Tên chương trình", !f.title && "Tiêu đề"].filter(Boolean);
+  if (missing.length) return c.json({ error: `Cần nhập trước khi cấp ID: ${missing.join(", ")}` }, 400);
+  if (f.asset_form_status) return c.json({ ok: true });
+  const [res] = await c.env.DB.batch([
+    c.env.DB.prepare("UPDATE asset_forms SET asset_form_status = 1, updated_by = ?, updated_at = ? WHERE seq = ? AND etere_asset_id = ''").bind(
+      me.username, nowIso(), f.seq,
+    ),
+    auditStmt(c.env.DB, me.username, "etere_request", "form", f.asset_form_id),
+  ]);
+  if ((res.meta.changes ?? 0) === 0) return c.json({ error: "Phiếu đã có AssetForm ID, không cấp ID mới" }, 409);
+  return c.json({ ok: true });
+});
+
+// ---- Lịch phát lại: chỉ phiếu đã hoàn thành ----------------------------------------------------------
+/** Đọc và kiểm tra ngày giờ phát lại; trả Response nếu không hợp lệ. */
+async function rerunInput(c: Context<AppEnv>, rerunId: number) {
+  const me = c.get("user");
+  const f = await loadForm(c, c.req.param("id") ?? "");
+  if (!f) return c.json({ error: "Không tìm thấy phiếu" }, 404);
+  if (!canRerun(me, f)) return c.json({ error: "Chỉ người tạo đăng ký được lịch phát lại, khi phiếu đã hoàn thành" }, 403);
+  if (!f.channel_id || !f.air_end || !f.duration_sec) return c.json({ error: "Phiếu chưa có đủ kênh và thời lượng" }, 409);
+  const b = await readJson(c);
+  const date = str(b.airDate, 10);
+  const time = str(b.airTime, 5);
+  if (!isValidDate(date)) return c.json({ error: "Chọn ngày phát lại" }, 400);
+  if (!isValidTime(time)) return c.json({ error: "Chọn giờ phát sóng" }, 400);
+  if (date < todayVN() && !me.roles.includes("admin")) return c.json({ error: "Không chọn ngày trong quá khứ" }, 400);
+  const start = `${date} ${time}:00`;
+  if (start < f.air_end) return c.json({ error: "Giờ phát lại phải sau khi lượt phát đầu tiên kết thúc" }, 400);
+  const end = addSeconds(start, f.duration_sec);
+  const conflicts = await findConflicts(c.env.DB, f.channel_id, start, end, f.seq, rerunId);
+  if (conflicts.length) return rerunConflict(c, conflicts);
+  return { f, date, time, start, end };
+}
+
+const rerunConflict = (c: Context<AppEnv>, conflicts: Awaited<ReturnType<typeof findConflicts>>) =>
+  c.json({ error: `Trùng giờ cùng kênh với ${conflicts.map((x) => `${x.id}${x.rerun ? " (phát lại)" : ""} ${x.airStart.slice(11, 16)}–${x.airEnd.slice(11, 16)}`).join(", ")}`, conflicts }, 409);
+
+/** Điều kiện chống trùng ngay trong câu ghi (2 người đăng ký cùng lúc): ?1 = seq phiếu, ?2 = bắt đầu, ?3 = kết thúc, ?4 = id lượt đang sửa. */
+const RERUN_FREE_SQL = `
+  NOT EXISTS (SELECT 1 FROM asset_forms o, asset_forms me
+    WHERE me.seq = ?1 AND o.channel_id = me.channel_id AND o.seq <> me.seq AND o.status IN ('cho_duyet_ps','dat_chuan','hoan_thanh')
+      AND o.air_start < ?3 AND o.air_end > ?2)
+  AND NOT EXISTS (SELECT 1 FROM reruns r JOIN asset_forms f ON f.seq = r.asset_seq JOIN asset_forms me ON me.seq = ?1
+    WHERE f.channel_id = me.channel_id AND f.status <> 'huy' AND r.id <> ?4 AND r.air_start < ?3 AND ${RERUN_END_SQL} > ?2)`;
+
+forms.post("/:id/reruns", requireRole(...UPLOAD_ROLES), async (c) => {
+  const v = await rerunInput(c, 0);
+  if (v instanceof Response) return v;
+  const me = c.get("user");
+  const now = nowIso();
+  const res = await c.env.DB.prepare(
+    `INSERT INTO reruns (asset_seq, air_date, air_time, air_start, created_by, created_at, updated_by, updated_at)
+     SELECT ?1, ?5, ?6, ?2, ?7, ?8, ?7, ?8 WHERE ${RERUN_FREE_SQL}`,
+  ).bind(v.f.seq, v.start, v.end, 0, v.date, v.time, me.username, now).run();
+  if ((res.meta.changes ?? 0) === 0) return rerunConflict(c, await findConflicts(c.env.DB, v.f.channel_id!, v.start, v.end, v.f.seq, 0));
+  await auditStmt(c.env.DB, me.username, "rerun_add", "form", v.f.asset_form_id, { airStart: v.start }).run();
+  return c.json({ ok: true }, 201);
+});
+
+forms.patch("/:id/reruns/:rerunId", requireRole(...UPLOAD_ROLES), async (c) => {
+  const rerunId = Number(c.req.param("rerunId")) || 0;
+  const v = await rerunInput(c, rerunId);
+  if (v instanceof Response) return v;
+  const me = c.get("user");
+  const own = await c.env.DB.prepare("SELECT 1 FROM reruns WHERE id = ? AND asset_seq = ?").bind(rerunId, v.f.seq).first();
+  if (!own) return c.json({ error: "Không tìm thấy lịch phát lại" }, 404);
+  const res = await c.env.DB.prepare(
+    `UPDATE reruns SET air_date = ?5, air_time = ?6, air_start = ?2, updated_by = ?7, updated_at = ?8
+      WHERE id = ?4 AND asset_seq = ?1 AND ${RERUN_FREE_SQL}`,
+  ).bind(v.f.seq, v.start, v.end, rerunId, v.date, v.time, me.username, nowIso()).run();
+  if ((res.meta.changes ?? 0) === 0) return rerunConflict(c, await findConflicts(c.env.DB, v.f.channel_id!, v.start, v.end, v.f.seq, rerunId));
+  await auditStmt(c.env.DB, me.username, "rerun_update", "form", v.f.asset_form_id, { airStart: v.start }).run();
+  return c.json({ ok: true });
+});
+
+forms.delete("/:id/reruns/:rerunId", requireRole(...UPLOAD_ROLES), async (c) => {
+  const me = c.get("user");
+  const f = await loadForm(c, c.req.param("id"));
+  if (!f) return c.json({ error: "Không tìm thấy phiếu" }, 404);
+  if (!canRerun(me, f)) return c.json({ error: "Chỉ người tạo xóa được lịch phát lại, khi phiếu đã hoàn thành" }, 403);
+  const gone = await c.env.DB.prepare("DELETE FROM reruns WHERE id = ? AND asset_seq = ? RETURNING air_start")
+    .bind(Number(c.req.param("rerunId")) || 0, f.seq)
+    .first<{ air_start: string }>();
+  if (!gone) return c.json({ error: "Không tìm thấy lịch phát lại" }, 404);
+  await auditStmt(c.env.DB, me.username, "rerun_delete", "form", f.asset_form_id, { airStart: gone.air_start }).run();
   return c.json({ ok: true });
 });
 
@@ -421,7 +523,7 @@ forms.patch("/:id/etere", requireRole("mod"), async (c) => {
 // Cùng một đường dẫn cho 2 lần gửi, máy chủ tự xác định theo trạng thái:
 //   full      -> gửi duyệt nội dung (cần kịch bản, chưa cần mp3)
 //   broadcast -> gửi duyệt phát sóng (kịch bản đã duyệt, cần mp3; giữ khung giờ từ lúc này)
-// Phiếu trực tiếp không cần mp3, nhưng cần giờ kết thúc ở cả 2 lần gửi.
+// Phiếu trực tiếp không bắt buộc mp3, nhưng cần giờ kết thúc ở cả 2 lần gửi.
 forms.post("/:id/submit", requireRole(...UPLOAD_ROLES), async (c) => {
   const me = c.get("user");
   const f = await loadForm(c, c.req.param("id"));
@@ -494,7 +596,11 @@ forms.post("/:id/submit", requireRole(...UPLOAD_ROLES), async (c) => {
                 AND NOT EXISTS (
                   SELECT 1 FROM asset_forms o
                    WHERE o.channel_id = asset_forms.channel_id AND o.seq <> asset_forms.seq AND o.status IN ('cho_duyet_ps','dat_chuan','hoan_thanh')
-                     AND o.air_start < asset_forms.air_end AND o.air_end > asset_forms.air_start)`,
+                     AND o.air_start < asset_forms.air_end AND o.air_end > asset_forms.air_start)
+                AND NOT EXISTS (
+                  SELECT 1 FROM reruns r JOIN asset_forms f ON f.seq = r.asset_seq
+                   WHERE f.channel_id = asset_forms.channel_id AND f.seq <> asset_forms.seq AND f.status <> 'huy'
+                     AND r.air_start < asset_forms.air_end AND ${RERUN_END_SQL} > asset_forms.air_start)`,
           )
           .bind(now, me.username, now, f.seq),
         // lần duyệt mới: mang theo kết quả duyệt nội dung đã Đạt
@@ -532,7 +638,7 @@ forms.post("/:id/cancel", requireRole(...UPLOAD_ROLES), async (c) => {
   if (!f) return c.json({ error: "Không tìm thấy phiếu" }, 404);
   if (!canEdit(me, f)) return c.json({ error: "Không hủy được phiếu đang chờ duyệt, đã hoàn thành hoặc của người khác" }, 403);
   await c.env.DB.batch([
-    c.env.DB.prepare("UPDATE asset_forms SET status = 'huy', updated_by = ?, updated_at = ? WHERE seq = ? AND status IN ('nhap','tra_lai','da_duyet_nd')").bind(me.username, nowIso(), f.seq),
+    c.env.DB.prepare("UPDATE asset_forms SET status = 'huy', asset_form_status = 0, updated_by = ?, updated_at = ? WHERE seq = ? AND status IN ('nhap','tra_lai','da_duyet_nd')").bind(me.username, nowIso(), f.seq),
     auditStmt(c.env.DB, me.username, "form_cancel", "form", f.asset_form_id),
   ]);
   return c.json({ ok: true });

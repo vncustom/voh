@@ -97,6 +97,7 @@ Mỗi phần tử là một file **hiện tại** của phiếu (tối đa 2: k�
 | `contentHash` | `asset_files.dropbox_content_hash` | chuỗi | mã kiểm tra `content_hash` của Dropbox (**không phải** MD5) |
 | `uploadedBy` | `asset_files.uploaded_by` | chuỗi | tên đăng nhập người upload |
 | `uploadedAt` | `asset_files.uploaded_at` | giờ UTC | lúc upload |
+| `qcStatus` | `asset_files.qc_status` | chuỗi | kết quả kiểm tra kỹ thuật file mp3: `PASS`, `WARN` (đạt, có cảnh báo), `FAIL`, `ERROR` (không quét được), rỗng = chưa kiểm tra. Không gồm mục trùng file |
 
 ### 2.4 Lịch phát lại: mảng `reruns[]`, bảng `reruns`
 
@@ -204,13 +205,13 @@ Gồm mọi lần duyệt của phiếu, xếp theo `round` rồi theo thứ t�
         "id": 31, "kind": "script", "version": 1,
         "fileName": "tu_van_phap_luat_fm999_20270104090500.docx", "originalName": "tu van phap luat.docx",
         "sizeBytes": 24576, "durationSec": null, "md5": "", "contentHash": "…",
-        "uploadedBy": "nguyenvana", "uploadedAt": "2027-01-04T02:05:00.000Z"
+        "uploadedBy": "nguyenvana", "uploadedAt": "2027-01-04T02:05:00.000Z", "qcStatus": ""
       },
       {
         "id": 32, "kind": "tape", "version": 1,
         "fileName": "tu_van_phap_luat_fm999_20270104091000.mp3", "originalName": "tu van phap luat.mp3",
         "sizeBytes": 28800000, "durationSec": 1800, "md5": "9e107d9d372bb6826bd81d3542a419d6", "contentHash": "…",
-        "uploadedBy": "nguyenvana", "uploadedAt": "2027-01-04T02:10:00.000Z"
+        "uploadedBy": "nguyenvana", "uploadedAt": "2027-01-04T02:10:00.000Z", "qcStatus": "PASS"
       }
     ],
     "reviews": [

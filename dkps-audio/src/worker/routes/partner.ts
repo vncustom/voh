@@ -44,7 +44,7 @@ partner.use("*", async (c, next) => {
 
 interface FileRow {
   asset_seq: number; id: number; kind: "script" | "tape"; version: number; original_name: string; file_name: string;
-  size_bytes: number; dropbox_content_hash: string; duration_sec: number | null; md5: string; uploaded_by: string; uploaded_at: string;
+  size_bytes: number; dropbox_content_hash: string; duration_sec: number | null; md5: string; uploaded_by: string; uploaded_at: string; qc_status: string;
 }
 interface ReviewRow { asset_seq: number; round: number; slot: string; result: string; reviewer: string; reviewer_name: string; comment: string; reviewed_at: string }
 
@@ -54,7 +54,7 @@ interface RerunRow { asset_seq: number; id: number; air_date: string; air_time: 
 const dto = (r: FormRow, files: FileRow[], reviews: ReviewRow[], reruns: RerunRow[]) => {
   const list = files.map((x) => ({
     id: x.id, kind: x.kind, version: x.version, fileName: x.file_name || x.original_name, originalName: x.original_name, sizeBytes: x.size_bytes,
-    durationSec: x.duration_sec, md5: x.md5, contentHash: x.dropbox_content_hash, uploadedBy: x.uploaded_by, uploadedAt: x.uploaded_at,
+    durationSec: x.duration_sec, md5: x.md5, contentHash: x.dropbox_content_hash, uploadedBy: x.uploaded_by, uploadedAt: x.uploaded_at, qcStatus: x.qc_status,
   }));
   return {
     id: r.asset_form_id,
@@ -104,7 +104,7 @@ async function withDetails(db: D1Database, rows: FormRow[]) {
   const ids = JSON.stringify(rows.map((r) => r.seq));
   const [files, reviews, reruns] = await db.batch([
     db.prepare(
-      `SELECT asset_seq, id, kind, version, original_name, file_name, size_bytes, dropbox_content_hash, duration_sec, md5, uploaded_by, uploaded_at
+      `SELECT asset_seq, id, kind, version, original_name, file_name, size_bytes, dropbox_content_hash, duration_sec, md5, uploaded_by, uploaded_at, qc_status
          FROM asset_files WHERE asset_seq IN (SELECT value FROM json_each(?)) AND is_current = 1 AND status = 'ready' ORDER BY asset_seq, kind`,
     ).bind(ids),
     db.prepare(

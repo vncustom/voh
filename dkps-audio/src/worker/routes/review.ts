@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import type { AppEnv, SessionUser } from "../env";
 import { auditStmt, authRequired, csrf, nowIso } from "../middleware";
 import { ACTIVE_SLOT, FORM_COLS, FORM_FROM, FORM_SELECT, approvesAll, formDto, isReviewer, parseFormId, slotsFor, type FormRow } from "../lib/forms";
+import { qcBlock } from "../lib/qc";
 
 export const review = new Hono<AppEnv>();
 review.use("*", csrf, authRequired(), async (c, next) => {
@@ -100,6 +101,12 @@ review.post("/:id/decide", async (c) => {
   // client gửi kèm bước đang xem: nếu phiếu đã sang bước khác thì không ghi nhầm
   if (typeof b.slot === "string" && b.slot && b.slot !== slot) return c.json({ error: "Phiếu đã chuyển sang bước khác, hãy tải lại trang" }, 409);
   if (!slotsFor(me, form).includes(slot)) return c.json({ error: "Bạn không có quyền duyệt bước này" }, 403);
+
+  // hai bước phát sóng không được Đạt khi file mp3 chưa qua kiểm tra kỹ thuật
+  if (result === "dat" && slot !== "noi_dung") {
+    const bad = await qcBlock(c.env.DB, seq);
+    if (bad) return c.json({ error: bad }, 409);
+  }
 
   const now = nowIso();
   const db = c.env.DB;

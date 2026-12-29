@@ -8,8 +8,9 @@ import { STATUS, fmtDuration, fmtSize } from "../upload";
 import { RESULT } from "./Review";
 import { ScriptViewer } from "../ScriptViewer";
 import { WaveformPlayer } from "../waveform";
+import QcResult, { type QcView } from "../qc/QcResult";
 
-interface FileInfo { id: number; name: string; size: number; version: number; durationSec: number | null; md5: string }
+interface FileInfo { id: number; name: string; size: number; version: number; durationSec: number | null; md5: string; qc?: QcView }
 interface Rev { round: number; slot: string; result: string; reviewerName: string; comment: string; reviewedAt: string }
 interface Detail {
   id: string; channelName: string; programName: string; title: string; sapo: string; airDate: string | null; airTime: string | null; radioNo: string; radioType: string;
@@ -44,6 +45,8 @@ export default function ReviewDetail() {
   const f = q.data?.form;
   const current = (f?.reviews ?? []).filter((r) => r.round === f?.round);
   const mine = f?.mySlots[0]; // bước đang đến lượt mình (nếu có)
+  // bước phát sóng: file chưa đạt kỹ thuật thì chỉ được "Không đạt" (máy chủ cũng chặn)
+  const qcBad = mine && mine !== "noi_dung" ? f?.files.tape?.qc?.blocked ?? null : null;
 
   const afterChange = async () => {
     await qc.invalidateQueries({ queryKey: ["form", id] });
@@ -119,6 +122,7 @@ export default function ReviewDetail() {
             {live && <Typography.Text type="secondary">{f.files.tape ? "(phiếu trực tiếp) " : "Không có (trực tiếp không bắt buộc) "}</Typography.Text>}
             {f.files.tape ? <><a href={`/api/files/${f.files.tape.id}/stream`} target="_blank" rel="noreferrer">{f.files.tape.name}</a> <Typography.Text type="secondary">({fmtSize(f.files.tape.size)})</Typography.Text></> : live ? null : "—"}
             {f.files.tape?.md5 && <div><Typography.Text type="secondary" copyable={{ text: f.files.tape.md5 }}>MD5: {f.files.tape.md5}</Typography.Text></div>}
+            {f.files.tape?.qc && <div style={{ marginTop: 6 }}><QcResult key={f.files.tape.id} formId={f.id} fileId={f.files.tape.id} qc={f.files.tape.qc} /></div>}
             {f.files.tape && <div style={{ marginTop: 6 }}><WaveformPlayer key={f.files.tape.id} fileId={f.files.tape.id} size={f.files.tape.size} /></div>}
           </div>
           <div>
@@ -159,8 +163,9 @@ export default function ReviewDetail() {
             <Input.TextArea rows={3} maxLength={1000} showCount value={comment} onChange={(e) => setComment(e.target.value)}
               placeholder={result === "khong_dat" ? "Nhận xét (bắt buộc khi Không đạt)" : "Nhận xét (không bắt buộc)"} />
             {result === "khong_dat" && <Alert type="warning" showIcon title={mine === "noi_dung" ? "Không đạt sẽ trả phiếu về biên tập để sửa và gửi duyệt nội dung lại." : `Không đạt sẽ trả phiếu về biên tập để ${live ? "" : "thay mp3 hoặc "}đổi giờ, không phải duyệt nội dung lại.`} />}
+            {result === "dat" && qcBad && <Alert type="error" showIcon title={qcBad} />}
             <Button type="primary" danger={result === "khong_dat"} loading={decide.isPending}
-              disabled={result === "khong_dat" && comment.trim().length < 3}
+              disabled={(result === "khong_dat" && comment.trim().length < 3) || (result === "dat" && !!qcBad)}
               onClick={() => Modal.confirm({ title: `Xác nhận ${result === "dat" ? "Đạt" : "Không đạt"}?`, content: "Kết quả không sửa lại được.", okText: "Xác nhận", cancelText: "Hủy", onOk: () => decide.mutateAsync().catch(() => undefined) })}>
               Gửi kết quả
             </Button>

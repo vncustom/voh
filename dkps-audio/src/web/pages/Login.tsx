@@ -23,6 +23,7 @@ export default function Login() {
   return (
     <div style={{ minHeight: "100vh", display: "grid", placeItems: "center", background: "#f5f5f5", padding: 16 }}>
       <Card style={{ width: 380 }}>
+        <img src="/Logo_of_VOH.svg" alt="VOH" style={{ display: "block", height: 80, margin: "0 auto 12px" }} />
         <Typography.Title level={4} style={{ textAlign: "center", marginTop: 0 }}>
           Đăng ký phát sóng Audio
         </Typography.Title>

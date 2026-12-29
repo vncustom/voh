@@ -335,7 +335,7 @@ python dkps_partner.py watch
 
 ### 4.5 Cấp AssetForm ID theo yêu cầu
 
-Biên tập bấm **Cấp ID Etere** trên web: phiếu được lưu và có `assetFormStatus` = `true`, kể cả khi còn là phiếu nháp.
+Biên tập bấm **Cấp ID Etere** trên web: phiếu được lưu và có `assetFormStatus` = `true`, kể cả khi còn là phiếu nháp. Yêu cầu có thể đến ở **mọi trạng thái trừ đã hủy**, kể cả phiếu đã hoàn thành, nên đừng lọc thêm theo `status` khi hỏi danh sách.
 
 1. Hỏi lặp lại (15-30 giây một lần): `GET /forms?assetFormStatus=1`.
 2. Với mỗi phiếu, tạo asset trong Etere rồi ghi: `PATCH /forms/{id}/etere` với `etereAssetId` (và `etereTitle`).

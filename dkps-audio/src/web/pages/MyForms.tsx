@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Alert, Button, Result, Select, Space, Spin, Table, Tag, Typography } from "antd";
 import type { ColumnsType } from "antd/es/table";
@@ -15,15 +15,16 @@ interface Row {
 /** Vào mục Upload: cấp ngay AssetForm ID (dùng lại phiếu nháp trống nếu có) rồi mở phiếu. */
 export function UploadNew({ force = false }: { force?: boolean }) {
   const nav = useNavigate();
+  const { state } = useLocation(); // dữ liệu điền sẵn khi tạo từ lịch, chuyển tiếp sang trang phiếu
   const [err, setErr] = useState("");
   const once = useRef(false);
   useEffect(() => {
     if (once.current) return;
     once.current = true;
     api<{ id: string }>("/api/forms", { body: { force } })
-      .then((r) => nav(`/upload/${r.id}`, { replace: true }))
+      .then((r) => nav(`/upload/${r.id}`, { replace: true, state }))
       .catch((e) => setErr((e as Error).message));
-  }, [force, nav]);
+  }, [force, nav, state]);
   if (err) return <Result status="error" title="Không cấp được mã phiếu" subTitle={err} extra={<Button onClick={() => nav("/upload/mine")}>Phiếu của tôi</Button>} />;
   return <Spin tip="Đang cấp mã phiếu…"><div style={{ height: 120 }} /></Spin>;
 }

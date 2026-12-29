@@ -176,7 +176,7 @@ export default function FrameSchedule({ edit = false, channelCode, onChannel, vi
                     <div>Mã phiếu {mine[0].id}</div>
                     <div>AssetForm ID: {assetId(mine[0])}</div>
                   </>
-                ) : mine.map((f) => <div key={f.id}>Mã phiếu {f.id} · ID: {assetId(f)}</div>)}
+                ) : mine.map((f) => <div key={`${f.id}-${f.start}`}>Mã phiếu {f.id} · ID: {assetId(f)}</div>)}
               </div>
             );
           }}
@@ -189,7 +189,7 @@ export default function FrameSchedule({ edit = false, channelCode, onChannel, vi
       {picked && (
         <Modal open title="Phiếu trong khung này" footer={null} onCancel={() => setPicked(null)}>
           {picked.map((f) => (
-            <div key={f.id} style={{ display: "flex", gap: 8, alignItems: "baseline", marginTop: 8 }}>
+            <div key={`${f.id}-${f.start}`} style={{ display: "flex", gap: 8, alignItems: "baseline", marginTop: 8 }}>
               <Button size="small" onClick={() => { setPicked(null); onOpenForm?.(f.id); }}>Xem {f.id}</Button>
               <Tag color={STATUS[f.status]?.color} style={{ margin: 0 }}>{STATUS[f.status]?.label}</Tag>
               <span>{f.title}</span>

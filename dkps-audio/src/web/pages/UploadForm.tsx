@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Alert, Button, Card, DatePicker, Descriptions, Form, Input, Modal, Popconfirm, Progress, Result, Select, Space, Spin, Tag, TimePicker, Typography, message,
@@ -12,16 +12,18 @@ import { md5OfStream } from "../md5";
 import { WaveformPlayer, computePeaks, savePeaks } from "../waveform";
 import FramePicker from "../FramePicker";
 import RerunCard, { type Rerun } from "../RerunCard";
-import { byName, frameQuery, weekdayOf, type FrameSlot } from "../frame";
+import { byName, frameQuery, weekdayOf, type FrameSlot, type Prefill } from "../frame";
+import QcResult, { type QcView } from "../qc/QcResult";
+import { saveQc, startQc } from "../qc/run";
 
-interface FileInfo { id: number; name: string; size: number; version: number; durationSec: number | null; uploadedAt: string; md5: string }
+interface FileInfo { id: number; name: string; size: number; version: number; durationSec: number | null; uploadedAt: string; md5: string; qc?: QcView }
 interface Conflict { id: string; title: string; airStart: string; airEnd: string; status: string; rerun?: boolean }
 interface Review { round: number; slot: string; result: string; reviewerName: string; comment: string; reviewedAt: string }
 interface FormDetail {
   id: string; channelId: number | null; programId: number | null; title: string; sapo: string; airDate: string | null; airTime: string | null; radioNo: string; radioType: string;
   durationSec: number | null; airStart: string | null; airEnd: string | null; status: string; round: number; canEdit: boolean; editScope: "full" | "broadcast" | null;
   files: { script: FileInfo | null; tape: FileInfo | null }; reviews: Review[];
-  etereAssetId: string; etereTitle: string; assetFormStatus: boolean; canRerun: boolean; reruns: Rerun[];
+  etereAssetId: string; etereTitle: string; assetFormStatus: boolean; canRequestEtere: boolean; canRerun: boolean; reruns: Rerun[];
 }
 interface Meta { channels: { id: number; name: string }[]; programs: { id: number; name: string; channelIds: number[] }[] }
 
@@ -34,6 +36,7 @@ export default function UploadForm() {
   const { id = "" } = useParams();
   const qc = useQueryClient();
   const nav = useNavigate();
+  const prefill = (useLocation().state as { prefill?: Prefill } | null)?.prefill; // tạo từ một ô trên lịch
   const [form] = Form.useForm();
   const [dirty, setDirty] = useState(false);
   const [conflicts, setConflicts] = useState<Conflict[]>([]);
@@ -71,8 +74,21 @@ export default function UploadForm() {
       endTime: f.radioType === "truc_tiep" && f.airTime && f.durationSec ? dayjs(f.airTime, "HH:mm").add(f.durationSec, "second") : null,
     });
     setConflicts(q.data?.conflicts ?? []);
-    setDirty(false);
-  }, [f, form, q.data?.conflicts]);
+    // phiếu mới mở từ lịch: điền sẵn kênh, chương trình, giờ (chưa lưu cho đến khi người dùng lưu hoặc upload)
+    const fill = prefill && f.editScope === "full" && !f.channelId && !f.programId && !f.airDate;
+    if (fill) {
+      const time = (t: string) => dayjs().hour(Number(t.slice(0, 2)) % 24).minute(Number(t.slice(3, 5))).second(0);
+      form.setFieldsValue({
+        channelId: prefill.channelId,
+        programId: prefill.programId,
+        radioType: prefill.radioType,
+        airDate: dayjs(prefill.date),
+        airTime: time(prefill.start),
+        endTime: prefill.radioType === "truc_tiep" && prefill.end ? time(prefill.end) : null,
+      });
+    }
+    setDirty(!!fill);
+  }, [f, form, q.data?.conflicts, prefill]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -132,9 +148,9 @@ export default function UploadForm() {
       const v = form.getFieldsValue();
       const missing = [!v.channelId && "Kênh sóng", !v.programId && "Tên chương trình", !v.title?.trim() && "Tiêu đề"].filter(Boolean);
       if (missing.length) return void message.warning(`Cần nhập trước khi cấp ID: ${missing.join(", ")}`);
-      if (dirty && !(await save())) return;
+      if (f?.canEdit && dirty && !(await save())) return;
       await api(`/api/forms/${id}/request-etere`, { body: {} });
-      message.success("Đã lưu phiếu và gửi yêu cầu cấp ID Etere");
+      message.success(f?.canEdit ? "Đã lưu phiếu và gửi yêu cầu cấp ID Etere" : "Đã gửi yêu cầu cấp ID Etere");
       await refresh();
     },
     onError: async (e) => {
@@ -232,7 +248,9 @@ export default function UploadForm() {
   const live = (radioType ?? f.radioType) === "truc_tiep";
   const liveMinutes = startTime && endTime ? (endTime.hour() * 60 + endTime.minute() - startTime.hour() * 60 - startTime.minute() + 1440) % 1440 : 0;
   const ready = full ? !!f.files.script : live ? !!endTime : !!f.files.tape?.durationSec;
-  const blocked = !ready || (broadcast && conflicts.length > 0);
+  // file mp3 chưa qua / không đạt QC: không gửi duyệt phát sóng được (máy chủ cũng chặn)
+  const qcBad = f.files.tape?.qc?.blocked ?? null;
+  const blocked = !ready || (broadcast && (conflicts.length > 0 || !!qcBad));
   const programOptions = programsOf(channelId);
   const current = meta.data?.programs.find((p) => p.id === programId);
   // phiếu cũ có thể đang chọn chương trình không thuộc kênh: vẫn hiện tên
@@ -345,7 +363,8 @@ export default function UploadForm() {
           </div>
           <div style={{ display: "flex", gap: 16, flexWrap: "wrap" }}>
             <Form.Item label="AssetForm Status" style={{ flex: "1 1 120px" }}>
-              <Input readOnly value={f.assetFormStatus ? "True" : "False"} />
+              {/* chỉ app đối tác và nút Cấp ID Etere đổi được: làm mờ, không cho đặt con trỏ */}
+              <Input disabled value={f.assetFormStatus ? "True" : "False"} />
             </Form.Item>
             <Form.Item label="AssetForm ID (MOD nhập)" style={{ flex: "1 1 200px" }}>
               <Input readOnly value={f.etereAssetId} placeholder="—" />
@@ -354,12 +373,15 @@ export default function UploadForm() {
               <Input readOnly value={f.etereTitle} placeholder="—" />
             </Form.Item>
           </div>
-          {editable && (
+          {(editable || f.canRequestEtere) && (
             <Space wrap>
-              <Button type="primary" loading={requestEtere.isPending} onClick={() => requestEtere.mutate()} disabled={!!f.etereAssetId || f.assetFormStatus}>
-                Cấp ID Etere
-              </Button>
-              {dirty && <Button type="primary" ghost loading={saveBtn.isPending} onClick={() => saveBtn.mutate()}>Lưu nháp</Button>}
+              {f.canRequestEtere && (
+                // disabled ghi rõ true/false để không bị khóa theo Form khi phiếu đã gửi duyệt
+                <Button type="primary" loading={requestEtere.isPending} onClick={() => requestEtere.mutate()} disabled={!!f.etereAssetId || f.assetFormStatus}>
+                  Cấp ID Etere
+                </Button>
+              )}
+              {editable && dirty && <Button type="primary" ghost loading={saveBtn.isPending} onClick={() => saveBtn.mutate()}>Lưu nháp</Button>}
               {f.assetFormStatus && <Typography.Text type="secondary">Đang chờ đối tác cấp AssetForm ID…</Typography.Text>}
             </Space>
           )}
@@ -387,6 +409,7 @@ export default function UploadForm() {
           <Descriptions size="small" column={1} style={{ marginBottom: 12 }}>
             {full && <Descriptions.Item label="Kịch bản">{f.files.script ? "✔ Đã có" : "✘ Chưa có"}</Descriptions.Item>}
             <Descriptions.Item label="File tape">{live ? (f.files.tape ? "✔ Đã có" : "Không bắt buộc (trực tiếp)") : f.files.tape ? (f.files.tape.durationSec ? `✔ Đã có, ${fmtDuration(f.files.tape.durationSec)}` : "✘ Chưa đọc được thời lượng") : full ? "Chưa có (upload sau khi nội dung được duyệt cũng được)" : "✘ Chưa có"}</Descriptions.Item>
+            {f.files.tape && <Descriptions.Item label="Kiểm tra QC">{qcBad ? <Typography.Text type="danger">✘ {qcBad}{full ? " (phải xong trước khi gửi duyệt phát sóng)" : ""}</Typography.Text> : "✔ Đạt"}</Descriptions.Item>}
             {live && <Descriptions.Item label="Giờ kết thúc">{endTime ? `✔ ${endTime.format("HH:mm")}` : "✘ Chưa nhập"}</Descriptions.Item>}
             {broadcast && <Descriptions.Item label="Trùng giờ">{conflicts.length ? "✘ Có trùng giờ cùng kênh" : "✔ Không"}</Descriptions.Item>}
           </Descriptions>
@@ -451,6 +474,7 @@ function FileSlot({ kind, title, required, accept, formId, current, editable, be
       const { signal } = abort.current;
       const peaks = kind === "tape" ? computePeaks(file.stream(), signal).catch(() => null) : null;
       const md5 = kind === "tape" ? md5OfStream(file.stream(), signal) : undefined;
+      const check = kind === "tape" ? startQc(file, signal) : null;
       md5?.catch(() => {}); // lỗi (nếu có) được báo khi chốt file
       const r = await uploadFile({
         formId, kind, file, durationSec, md5, resume: state, signal,
@@ -465,6 +489,7 @@ function FileSlot({ kind, title, required, accept, formId, current, editable, be
       setPct(100);
       setStatus("");
       if (peaks) saveWaveform(r.fileId, peaks);
+      if (check) void saveQc(qc, formId, r.fileId, check);
       message.success(kind === "tape" ? `Đã upload mp3, thời lượng ${fmtDuration(r.durationSec)}` : "Đã upload kịch bản");
       await onDone(r);
     } catch (e) {
@@ -511,6 +536,7 @@ function FileSlot({ kind, title, required, accept, formId, current, editable, be
               <Typography.Text type="secondary">{fmtSize(current.size)}{current.durationSec ? ` · ${fmtDuration(current.durationSec)}` : ""}</Typography.Text>
             </Space>
             {kind === "tape" && current.md5 && <Typography.Text type="secondary" copyable={{ text: current.md5 }}>MD5: {current.md5}</Typography.Text>}
+            {current.qc && <QcResult key={`qc-${current.id}`} formId={formId} fileId={current.id} qc={current.qc} />}
             {kind === "tape" ? <WaveformPlayer key={current.id} fileId={current.id} size={current.size} /> : <ScriptViewer key={current.id} fileId={current.id} />}
           </Space>
         ) : (

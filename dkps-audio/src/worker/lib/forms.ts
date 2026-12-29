@@ -114,6 +114,10 @@ export function editScope(u: SessionUser, f: { created_by: string; status: strin
 }
 export const canEdit = (u: SessionUser, f: { created_by: string; status: string; content_approved: number }) => editScope(u, f) !== null;
 
+/** Cấp ID Etere: người tạo (hoặc admin) xin được ở mọi trạng thái trừ đã hủy, miễn là phiếu chưa có AssetForm ID. */
+export const canRequestEtere = (u: SessionUser, f: { created_by: string; status: string }) =>
+  f.status !== "huy" && (u.roles.includes("admin") || f.created_by === u.username);
+
 /** Lịch phát lại: người tạo (hoặc admin) đăng ký khi phiếu đã hoàn thành. */
 export const canRerun = (u: SessionUser, f: { created_by: string; status: string }) =>
   f.status === "hoan_thanh" && (u.roles.includes("admin") || f.created_by === u.username);

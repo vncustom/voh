@@ -2,10 +2,11 @@ import { Hono, type Context } from "hono";
 import { UPLOAD_ROLES, type AppEnv } from "../env";
 import { auditStmt, authRequired, csrf, nowIso, requireRole } from "../middleware";
 import {
-  FORM_FROM, FORM_SELECT, RADIO_TYPE_LABEL, RERUN_END_SQL, SET_ETERE_SQL, STATUS_LABEL, addSeconds, isLive, canEdit, canEditEtere, canRerun, canView, editScope, isReviewer, computeAir, countWords, findConflicts, formDto,
+  FORM_FROM, FORM_SELECT, RADIO_TYPE_LABEL, RERUN_END_SQL, SET_ETERE_SQL, STATUS_LABEL, addSeconds, isLive, canEdit, canEditEtere, canRequestEtere, canRerun, canView, editScope, isReviewer, computeAir, countWords, findConflicts, formDto,
   isValidDate, isValidTime, parseFormId, slotsFor, suffixedName, todayVN, type FormRow,
 } from "../lib/forms";
 import { hasChannelReviewer, hasContentApprover } from "../lib/org";
+import { canRunQc, qcBlock, qcView, tapeRow } from "../lib/qc";
 import { dropbox } from "../storage/dropbox";
 
 export const forms = new Hono<AppEnv>();
@@ -240,18 +241,22 @@ forms.get("/:id", async (c) => {
   if (f.channel_id && f.air_start && f.air_end && f.status !== "huy") {
     conflicts = await findConflicts(c.env.DB, f.channel_id, f.air_start, f.air_end, f.seq);
   }
+  const tape = fileDto("tape");
+  const qcRow = tape ? await tapeRow(c.env.DB, f.seq) : null;
+  const qc = qcRow ? { ...(await qcView(c.env.DB, qcRow)), canRun: canRunQc(me, qcRow) } : null;
   return c.json({
     form: {
       ...formDto(f),
       canEdit: canEdit(me, f),
       editScope: editScope(me, f),
       canEditEtere: canEditEtere(me, f),
+      canRequestEtere: canRequestEtere(me, f),
       mySlots: slotsFor(me, f),
       canRerun: canRerun(me, f),
       reruns: (reruns.results as { id: number; air_date: string; air_time: string; air_end: string | null }[]).map((r) => ({
         id: r.id, airDate: r.air_date, airTime: r.air_time, airEnd: r.air_end,
       })),
-      files: { script: fileDto("script"), tape: fileDto("tape") },
+      files: { script: fileDto("script"), tape: tape && { ...tape, qc } },
       reviews: (reviews.results as Record<string, unknown>[]).map((r) => ({
         round: r.round, slot: r.slot, result: r.result, reviewer: r.reviewer, reviewerName: r.reviewer_name, comment: r.comment, reviewedAt: r.reviewed_at,
       })),
@@ -428,7 +433,7 @@ forms.post("/:id/request-etere", requireRole(...UPLOAD_ROLES), async (c) => {
   const me = c.get("user");
   const f = await loadForm(c, c.req.param("id"));
   if (!f) return c.json({ error: "Không tìm thấy phiếu" }, 404);
-  if (!canEdit(me, f)) return c.json({ error: "Phiếu đã gửi duyệt hoặc bạn không có quyền" }, 403);
+  if (!canRequestEtere(me, f)) return c.json({ error: "Phiếu đã hủy hoặc bạn không phải người tạo phiếu" }, 403);
   if (f.etere_asset_id) return c.json({ error: "Phiếu đã có AssetForm ID, không cấp ID mới" }, 409);
   const missing = [!f.channel_id && "Kênh sóng", !f.program_id && "Tên chương trình", !f.title && "Tiêu đề"].filter(Boolean);
   if (missing.length) return c.json({ error: `Cần nhập trước khi cấp ID: ${missing.join(", ")}` }, 400);
@@ -553,6 +558,9 @@ forms.post("/:id/submit", requireRole(...UPLOAD_ROLES), async (c) => {
       return c.json({ error: `Đơn vị "${f.creator_ban || "chưa khai báo"}" của người tạo chưa có Ban phụ trách để duyệt nội dung, liên hệ admin` }, 400);
     }
   } else {
+    // file không đạt kỹ thuật thì không cho đi tiếp ra sóng (kể cả mp3 không bắt buộc của phiếu trực tiếp)
+    const bad = await qcBlock(c.env.DB, f.seq);
+    if (bad) return c.json({ error: bad }, 400);
     const lacking: string[] = [];
     if (!(await hasChannelReviewer(c.env.DB, "kiem_tra_ps", f.channel_id!, f.created_by))) lacking.push("người kiểm tra phát sóng");
     if (!(await hasChannelReviewer(c.env.DB, "duyet_ps", f.channel_id!, f.created_by))) lacking.push("người duyệt phát sóng");

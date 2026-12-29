@@ -97,12 +97,31 @@ Duyệt **tuần tự**, 3 bước. Không ai được duyệt phiếu của ch�
 
 - **Không đạt** (bắt buộc nhận xét) → *Bị trả lại*. Bị trả ở bước 3: sửa mọi thứ rồi làm lại từ bước 2. Bị trả ở bước 5 hoặc 6: kịch bản giữ nguyên, chỉ thay mp3 / đổi kênh, giờ phát rồi làm lại từ bước 4.
 - **Thể loại radio** chọn trên phiếu, mặc định *Thông thường*. Phiếu *Trực tiếp* không bắt buộc upload mp3, người đăng ký nhập **Giờ kết thúc** (cần để giữ khung giờ và kiểm tra trùng; file mp3 nếu có không đổi giờ này); các bước duyệt giữ nguyên.
-- **Cấp ID Etere:** nút trên phiếu (cần có kênh, chương trình, tiêu đề) lưu nháp và chuyển *AssetForm Status* thành *True* để app đối tác cấp AssetForm ID. Có ID (đối tác ghi hoặc MOD nhập) thì về *False* và nút bị khóa.
+- **Cấp ID Etere:** nút trên phiếu (cần có kênh, chương trình, tiêu đề) lưu nháp và chuyển *AssetForm Status* thành *True* để app đối tác cấp AssetForm ID. Có ID (đối tác ghi hoặc MOD nhập) thì về *False* và nút bị khóa. Người tạo phiếu (hoặc admin) còn xin được ID ở **mọi trạng thái trừ đã hủy**, kể cả phiếu *Hoàn thành*, miễn là phiếu chưa có AssetForm ID.
 - **Lịch phát lại:** ở cuối phiếu, người tạo (hoặc admin) đăng ký khi phiếu *Hoàn thành*. Giờ kết thúc = giờ phát + thời lượng phiếu. Lượt phát lại giữ khung giờ của kênh: không trùng phiếu khác và lượt phát lại khác, phải sau lượt phát đầu tiên.
 - Từ *Đã duyệt nội dung* trở đi Biên tập không đổi được chương trình, tiêu đề, giới thiệu và kịch bản. Cần sửa thì admin **Mở lại phiếu** (duyệt lại từ đầu).
 - **Khung giờ phát được giữ từ bước 4**: phiếu nào gửi duyệt phát sóng trước thì được giờ đó.
 - "Ban phụ trách" = `ds_vai_tro` là `truong_ban`, `pho_ban`, `truong_phong`, `pho_phong`, `GĐ Trung tâm` hoặc `Phó Giám đốc TT`: tự có quyền Duyệt nội dung cho Ban mình.
 - **MD5:** khi upload mp3, trình duyệt tính MD5 của file và lưu vào phiếu (xem ở trang phiếu, Quản lý phiếu, file CSV xuất ra, API đối tác). File upload trước khi có tính năng này không có MD5.
+
+### Kiểm tra kỹ thuật (QC) file mp3
+
+Upload mp3 xong là trình duyệt tự kiểm tra (chạy nền, khoảng nửa phút cho 1 giờ âm thanh 320 kbps trên máy đã thử), theo đúng ngưỡng của bộ `qc_kit`:
+
+| Mục | Không đạt khi |
+|---|---|
+| Định dạng | không phải MP3 128 hoặc 320 kbps, 44.100 Hz, stereo |
+| Thời lượng | thời lượng thật lệch ước tính quá 0,5 giây (**chỉ cảnh báo**, không chặn) |
+| Nghịch pha | 2 kênh nghịch pha từ 1 giây |
+| Khoảng trắng | dưới −45 dBFS lâu hơn 7 giây |
+| Mất kênh | mất hẳn kênh L hoặc R lâu hơn 7 giây |
+| Trùng file | cùng MD5 với file của phiếu khác (phiếu đã hủy không tính; file upload trước được giữ) |
+
+- File **Không đạt**, **Không quét được** hoặc **chưa kiểm tra** thì không **Gửi duyệt phát sóng** được, người duyệt phát sóng cũng không bấm **Đạt** được (vẫn bấm *Không đạt* được). Áp dụng cả mp3 không bắt buộc của phiếu trực tiếp. Bước duyệt nội dung không bị chặn.
+- Đóng tab khi đang kiểm tra, hoặc file upload từ trước khi có QC: bấm **Kiểm tra QC** trên phiếu (người upload hoặc người duyệt; phải tải cả file một lần).
+- Cần Chrome hoặc Edge bản mới. Trình duyệt không hỗ trợ sẽ báo lỗi và file ở trạng thái chưa kiểm tra.
+- Cùng một file phát ở hai kênh bằng hai phiếu sẽ bị tính là trùng.
+- Việc kiểm tra chạy trên máy người dùng vì file không đi qua máy chủ; máy chủ tự xét trùng MD5 và chặn gửi/duyệt. Ngưỡng nằm ở `QC_CONFIG` trong `src/web/qc/core.ts`; đổi ngưỡng phải nghiệm thu lại bằng bộ file thử của kit và triển khai lại.
 
 ## 3b. API cho app của đối tác
 
@@ -206,7 +225,11 @@ Cloudflare tự cấp chứng chỉ HTTPS. Sau đó có thể tắt địa chỉ
 **Biên tập:**
 
 1. Bấm **Upload** (hệ thống cấp mã `A<số>`) → điền kênh, chương trình, tiêu đề (≤ 22 từ), giới thiệu, ngày, giờ → upload kịch bản `.doc/.docx` → **Gửi duyệt nội dung**. Chưa cần file mp3. Phiếu trực tiếp: chọn **Thể loại radio** = *Trực tiếp* và nhập thêm **Giờ kết thúc**.
+
+Cách nhanh từ **Lịch phát sóng**: bấm vào khung giờ còn trống → **Tạo radio thông thường** (mũi tên bên cạnh: **Tạo radio trực tiếp**). Trang phiếu mở ra đã điền sẵn kênh, ngày, giờ và chương trình của khung; kiểm tra lại rồi **Lưu nháp** hoặc upload file (chưa lưu thì chưa giữ gì).
 2. Khi phiếu là *Đã duyệt nội dung* (xem ở **Phiếu của tôi**): upload file `.mp3` (thời lượng và MD5 tự điền) → **Gửi duyệt phát sóng**. Phiếu trực tiếp không bắt buộc upload, có thể chỉ bấm gửi.
+
+Upload mp3 xong, giữ tab mở cho đến khi khung **Kiểm tra kỹ thuật (QC)** báo kết quả. *Không đạt* thì xem dòng lỗi (đoạn nào, sai gì), nhờ kỹ thuật sửa rồi **Thay bằng file khác**.
 
 Phải chọn kênh trước khi upload: tên file được gắn thêm `_kênh_ngàygiờ` (vd `tenchuongtrinh_fm999_20261217104810.mp3`, giờ Việt Nam); đổi kênh thì tên file đổi theo.
 Phiếu bị trả lại sẽ có nhận xét màu đỏ ở đầu phiếu: sửa rồi gửi lại. Bị trả ở bước phát sóng thì không phải duyệt nội dung lại.
@@ -224,4 +247,4 @@ Phiếu bị trả lại sẽ có nhận xét màu đỏ ở đầu phiếu: s�
 
 **Quản lý phiếu** (người duyệt, MOD, admin): mỗi phiếu hiện chương trình, kênh, trạng thái, giờ phát, cột **ONAIR** (còn bao lâu đến giờ lên sóng, *Đang phát*, hoặc đã qua), người khởi tạo/cập nhật, người duyệt từng bước, các mốc thời gian và AssetForm ID. Số radio, Title Etere và MD5 xem trong phiếu hoặc file CSV xuất ra.
 
-**Mọi người:** **Lịch phát sóng** xem theo tuần/ngày/lịch biểu và theo kênh; bấm vào chương trình để xem chi tiết, nghe và tải mp3 (khi được phép).
+**Mọi người:** **Lịch phát sóng** xem theo tuần/ngày/lịch biểu, mỗi lần một kênh (mở đầu là FM 99.9 MHz); bấm vào một ô để mở khung bên phải. Ô đã có phiếu: xem chi tiết, nghe và tải mp3 (khi được phép), bấm tên chương trình để mở trang phiếu. Ô khung tham khảo hoặc ô giờ trống: nút tạo phiếu mới (chỉ người có quyền Upload; ngày đã qua thì chỉ admin). Khung giờ chưa có file hiện tên chương trình tham khảo (chữ xám); phiếu đã đăng ký giờ nhưng chưa có mp3 nằm trong khung đó với viền đứt. Khung đã có file (hoặc phiếu trực tiếp đã có giờ kết thúc), kể cả lượt phát lại, chỉ hiện chương trình thực tế.

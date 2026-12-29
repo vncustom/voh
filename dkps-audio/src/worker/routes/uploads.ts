@@ -3,6 +3,7 @@ import { UPLOAD_ROLES, type AppEnv } from "../env";
 import { DropboxError, dropbox, getUploadToken } from "../storage/dropbox";
 import { auditStmt, authRequired, csrf, nowIso, requireRole } from "../middleware";
 import { FORM_SELECT, canView, editScope, computeAir, isLive, dayFolder, isReviewer, findConflicts, parseFormId, safeFileName, suffixedName, type FormRow } from "../lib/forms";
+import { canRunQc, parseReport } from "../lib/qc";
 
 // ---- Upload theo khúc (resumable): trình duyệt gửi THẲNG lên Dropbox upload session -----------------
 // Worker chỉ mở phiên, cấp token ghi tạm và chốt file; dữ liệu file không đi qua Worker.
@@ -279,6 +280,22 @@ files.put("/:id/peaks", csrf, async (c) => {
   if (!peaks || peaks.length > MAX_PEAKS || !/^[A-Za-z0-9+/]+={0,2}$/.test(peaks)) return c.json({ error: "Dữ liệu sóng âm không hợp lệ" }, 400);
   await c.env.DB.prepare("UPDATE asset_files SET peaks = ? WHERE id = ? AND peaks = ''").bind(peaks, Number(c.req.param("id"))).run();
   return c.json({ ok: true });
+});
+
+// ---- Kết quả QC: trình duyệt kiểm tra file mp3 rồi gửi lên một lần (chỉ file không quét được mới kiểm lại) -----
+files.put("/:id/qc", csrf, async (c) => {
+  const me = c.get("user");
+  const id = Number(c.req.param("id"));
+  const row = await loadFile(c);
+  if (!row || row.kind !== "tape") return c.json({ error: "Không tìm thấy file" }, 404);
+  if (!canView(me, row) || !canRunQc(me, row)) return c.json({ error: "forbidden" }, 403);
+  const report = parseReport(await c.req.json().catch(() => null));
+  if (!report) return c.json({ error: "Kết quả QC không hợp lệ, hãy tải lại trang" }, 400);
+  const res = await c.env.DB.prepare("UPDATE asset_files SET qc_status = ?, qc_json = ? WHERE id = ? AND qc_status IN ('', 'ERROR')")
+    .bind(report.status, report.json, id)
+    .run();
+  if (res.meta.changes) await auditStmt(c.env.DB, me.username, "file_qc", "file", String(id), { status: report.status }).run();
+  return c.json({ ok: true, status: report.status });
 });
 
 // ---- Xem kịch bản ngay trên web: Dropbox chuyển .doc/.docx sang PDF ----------------------------------

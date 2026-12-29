@@ -43,9 +43,10 @@ export default function Shell() {
   return (
     <Layout style={{ minHeight: "100vh" }}>
       <Sider collapsible collapsed={collapsed} onCollapse={setCollapsed} theme="light" width={220} style={{ borderRight: "1px solid #f0f0f0" }}>
-        <div style={{ height: 56, display: "flex", alignItems: "center", justifyContent: "center", fontWeight: 600, color: "#1677ff" }}>
-          {collapsed ? "DKPS" : "ĐK Phát sóng Audio"}
-        </div>
+        <Link to="/" style={{ height: 56, display: "flex", alignItems: "center", justifyContent: "center", gap: 8, fontWeight: 600, color: "#1677ff" }}>
+          <img src="/Logo_of_VOH.svg" alt="VOH" style={{ height: collapsed ? 30 : 34 }} />
+          {!collapsed && "ĐK Phát sóng Audio"}
+        </Link>
         <Menu mode="inline" selectedKeys={selected ? [selected] : []} items={items as never} />
       </Sider>
       <Layout>

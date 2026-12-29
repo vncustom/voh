@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../env";
 import { authRequired } from "../middleware";
-import { FORM_SELECT, addSeconds, approvesAll, canEdit, canView, formDto, isRelated, isValidDate, parseFormId, slotsFor, type FormRow } from "../lib/forms";
+import { FORM_COLS, FORM_FROM, FORM_SELECT, RERUN_END_SQL, addSeconds, approvesAll, canEdit, canView, formDto, isRelated, isValidDate, parseFormId, slotsFor, type FormRow } from "../lib/forms";
 
 export const schedule = new Hono<AppEnv>();
 schedule.use("*", authRequired());
@@ -32,9 +32,23 @@ schedule.get("/", async (c) => {
     .bind(...binds)
     .all<FormRow>();
 
+  // lượt phát lại cũng là chương trình thực tế chiếm giờ trên lịch
+  const reruns = await c.env.DB.prepare(
+    `SELECT ${FORM_COLS}, r.id AS rerun_id, r.air_start AS rerun_start, ${RERUN_END_SQL} AS rerun_end ${FORM_FROM} JOIN reruns r ON r.asset_seq = f.seq
+      WHERE f.status NOT IN ('nhap','huy') AND r.air_start < ? AND ${RERUN_END_SQL} > ?${channel !== "all" ? " AND c.code = ?" : ""}
+      ORDER BY r.air_start LIMIT 1000`,
+  )
+    .bind(`${end} 00:00:00`, `${start} 00:00:00`, ...(channel !== "all" ? [channel] : []))
+    .all<FormRow & { rerun_id: number; rerun_start: string; rerun_end: string }>();
+  const rows = [
+    ...results,
+    ...reruns.results.map((r) => ({ ...r, air_start: r.rerun_start, air_end: r.rerun_end })),
+  ];
+
   return c.json({
-    events: results.map((r) => ({
+    events: rows.map((r) => ({
       id: r.asset_form_id,
+      rerunId: "rerun_id" in r ? r.rerun_id : undefined,
       title: r.title,
       programId: r.program_id,
       programName: r.program_name ?? "",

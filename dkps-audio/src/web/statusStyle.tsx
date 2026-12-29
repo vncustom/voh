@@ -14,16 +14,18 @@ export const COLOR: Record<string, { bg: string; border: string; text: string }>
 
 const box = { display: "inline-block", width: 12, height: 12, borderRadius: 2, verticalAlign: "-2px", marginRight: 4 } as const;
 
-/** `empty`: thêm ô "Chưa có phiếu" (màu nền của khung tham khảo còn trống). */
-export function StatusLegend({ empty }: { empty?: { bg: string; border: string } }) {
+/** `empty`: thêm ô màu nền của khung tham khảo còn trống. */
+export function StatusLegend({ empty, emptyLabel = "Chưa có phiếu", dashedLabel = "Chưa có mp3 (tạm 30 phút)" }: {
+  empty?: { bg: string; border: string }; emptyLabel?: string; dashedLabel?: string;
+}) {
   return (
     <div style={{ marginBottom: 8, display: "flex", gap: 14, flexWrap: "wrap", fontSize: 12 }}>
       <b>Chú thích màu:</b>
-      {empty && <span><span style={{ ...box, background: empty.bg, border: `2px solid ${empty.border}` }} />Chưa có phiếu</span>}
+      {empty && <span><span style={{ ...box, background: empty.bg, border: `2px solid ${empty.border}` }} />{emptyLabel}</span>}
       {Object.entries(COLOR).map(([k, c]) => (
         <span key={k}><span style={{ ...box, background: c.bg, border: `2px solid ${c.border}` }} />{STATUS[k].label}</span>
       ))}
-      <span><span style={{ ...box, border: "2px dashed #8c8c8c" }} />Chưa có mp3 (tạm 30 phút)</span>
+      <span><span style={{ ...box, border: "2px dashed #8c8c8c" }} />{dashedLabel}</span>
     </div>
   );
 }

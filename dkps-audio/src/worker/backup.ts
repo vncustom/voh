@@ -41,7 +41,7 @@ export async function backupToDropbox(env: Env): Promise<BackupResult> {
       reruns: await q("SELECT * FROM reruns"),
       asset_files: await q(
         `SELECT id, asset_seq, kind, version, original_name, file_name, dropbox_path, size_bytes, dropbox_content_hash, duration_sec, md5, status,
-                is_current, uploaded_by, uploaded_at FROM asset_files`,
+                is_current, uploaded_by, uploaded_at, qc_status, qc_json FROM asset_files`,
       ),
       reviews: await q("SELECT * FROM reviews"),
       partner_devices: await q("SELECT * FROM partner_devices"),

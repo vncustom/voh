@@ -1,5 +1,8 @@
 node_modules/
 dist/
+dist-local/
+*.old/
+data-local/
 .wrangler/
 .dev.vars
 .env
@@ -7,3 +10,4 @@ dist/
 *.log
 backup/
 __pycache__/
+logs/

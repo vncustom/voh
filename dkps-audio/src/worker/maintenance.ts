@@ -1,8 +1,10 @@
 import type { Env } from "./env";
 import { backupToDropbox } from "./backup";
+import { writeLocked } from "./lib/write-lock";
 
 /** Việc dọn dẹp chạy định kỳ (Cron Trigger, 01:00 giờ Việt Nam hằng ngày). */
 export async function runMaintenance(env: Env): Promise<Record<string, number>> {
+  if (await writeLocked(env)) return { skippedLocked: 1 }; // đang nhận dữ liệu từ máy dự phòng: để đêm sau
   const now = new Date();
   const iso = (daysAgo: number) => new Date(now.getTime() - daysAgo * 86400_000).toISOString();
   const stamp = now.toISOString();
@@ -27,6 +29,11 @@ export async function runMaintenance(env: Env): Promise<Record<string, number>> 
     // 3) Bộ đếm đăng nhập sai cũ
     env.DB.prepare("DELETE FROM login_throttle WHERE window_start < ?").bind(Math.floor(now.getTime() / 1000) - 86400),
   ]);
+  // 3b) Nhật ký thay đổi cho bản dự phòng: giữ 14 ngày (bản dự phòng tụt xa hơn thì tự tải lại toàn bộ)
+  await env.DB.prepare("DELETE FROM change_log WHERE at < ?")
+    .bind(iso(14))
+    .run()
+    .catch((e) => console.error("không dọn được change_log", e)); // không để việc này chặn sao lưu bên dưới
   const result = {
     draftsCancelled: drafts[1].meta.changes ?? 0,
     uploadSessionsRemoved: drafts[2].meta.changes ?? 0,

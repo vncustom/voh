@@ -365,6 +365,7 @@ Lỗi trả về dạng `{ "error": "mô tả" }`.
 | 401 `Chữ ký không hợp lệ` | chuỗi ký khác với lời gọi thực, hoặc chữ ký dạng DER | xem mục 2 |
 | 403 (không phải JSON, mã 1010) | Cloudflare chặn User-Agent | đặt `User-Agent` riêng |
 | 404 | không có phiếu, phiếu nháp chưa xin cấp ID, hoặc đã hủy | bỏ qua phiếu đó |
+| 423 | đang tạm khóa ghi (đưa dữ liệu từ máy dự phòng về), tối đa vài phút | thử ghi lại sau |
 | 500, 502, 504 | lỗi tạm thời | thử lại sau, giãn dần thời gian |
 
 Đừng gọi dồn dập: hệ thống chạy gói có giới hạn số lời gọi mỗi ngày. Lấy danh sách thì 5 phút một lần là đủ; riêng `GET /forms/new` và `GET /forms?assetFormStatus=1` thì 15-30 giây.

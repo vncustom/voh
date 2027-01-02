@@ -12,7 +12,9 @@ import { admin } from "./routes/admin";
 import { partner } from "./routes/partner";
 import { devices } from "./routes/devices";
 import { frame } from "./routes/frame";
+import { sync } from "./routes/sync";
 import { runMaintenance } from "./maintenance";
+import { writeLocked } from "./lib/write-lock";
 
 export type { Env } from "./env";
 
@@ -32,6 +34,15 @@ app.use("/api/*", async (c, next) => {
   if (!c.res.headers.has("Cache-Control")) c.res.headers.set("Cache-Control", "no-store");
 });
 
+// Máy dự phòng đang đưa dữ liệu về: tạm khóa thao tác ghi để hai bên không đè nhau. Xem và đăng nhập vẫn được.
+const OPEN_WHILE_LOCKED = /^\/api\/(sync\/|auth\/(login|logout)$)/;
+app.use("/api/*", async (c, next) => {
+  if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method) && !OPEN_WHILE_LOCKED.test(c.req.path) && (await writeLocked(c.env))) {
+    return c.json({ error: "Đang đưa dữ liệu từ máy dự phòng về, tạm khóa thao tác ghi. Hãy thử lại sau vài phút." }, 423);
+  }
+  await next();
+});
+
 app.route("/api/auth", auth);
 app.route("/api/users", users);
 app.route("/api/forms", forms);
@@ -41,6 +52,7 @@ app.route("/api/uploads", uploads);
 app.route("/api/files", files);
 app.route("/api/admin", admin);
 app.route("/api/frame", frame);
+app.route("/api/sync/v1", sync); // bản dự phòng tại đài kéo và trả dữ liệu, xác thực bằng SYNC_KEY
 app.route("/api/devices", devices);
 app.route("/api/partner/v1", partner); // app ngoài, xác thực bằng chữ ký của máy đã đăng ký
 

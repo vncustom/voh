@@ -43,7 +43,7 @@ export function toSessionUser(env: AppEnv["Bindings"], r: UserRow): SessionUser 
     username: r.username,
     fullName: r.full_name,
     roles: [...roles],
-    mustChangePw: r.must_change_pw === 1,
+    mustChangePw: !env.SSO_LOGIN && r.must_change_pw === 1,
     dsBan: r.ds_ban,
     reviewSlots:
       roles.has("admin") || roles.has("mod")

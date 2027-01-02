@@ -4,9 +4,11 @@ import { useQuery } from "@tanstack/react-query";
 import { Badge, Button, Dropdown, Layout, Menu, Space, Typography } from "antd";
 import { AppstoreOutlined, HistoryOutlined, ProfileOutlined, CalendarOutlined, CloudUploadOutlined, DatabaseOutlined, DesktopOutlined, FileTextOutlined, ScheduleOutlined, SafetyCertificateOutlined, TeamOutlined, UserOutlined } from "@ant-design/icons";
 import { useAuth } from "./auth";
+import { LocalModeBar, LocalModeNotice } from "./LocalMode";
 import { ROLE_LABEL, SLOT_LABEL, UPLOAD_ROLES, api } from "./api";
 
 const { Header, Sider, Content } = Layout;
+const LOCAL = import.meta.env.VITE_LOCAL === "1"; // bản dự phòng chạy tại đài
 
 export default function Shell() {
   const { user, has, canReview, logout } = useAuth();
@@ -51,10 +53,11 @@ export default function Shell() {
       </Sider>
       <Layout>
         <Header style={{ background: "#fff", borderBottom: "1px solid #f0f0f0", display: "flex", justifyContent: "flex-end", alignItems: "center", padding: "0 16px" }}>
+          {LOCAL && <LocalModeBar />}
           <Dropdown
             menu={{
               items: [
-                { key: "pw", label: <Link to="/account">Đổi mật khẩu</Link> },
+                ...(LOCAL ? [] : [{ key: "pw", label: <Link to="/account">Đổi mật khẩu</Link> }]),
                 { key: "out", label: "Đăng xuất", onClick: () => void logout() },
               ],
             }}
@@ -69,6 +72,7 @@ export default function Shell() {
             </Button>
           </Dropdown>
         </Header>
+        {LOCAL && <LocalModeNotice />}
         <Content style={{ margin: 16, padding: 16, background: "#fff", borderRadius: 8 }}>
           <Outlet />
         </Content>

@@ -104,6 +104,8 @@ function validSignature(kind: "script" | "tape", name: string, b: Uint8Array): b
 
 /** Chỉ giữ bản cuối: xóa các bản trước trên Dropbox rồi bỏ dòng trong CSDL. Xóa lỗi thì giữ dòng để lần upload sau dọn tiếp. */
 async function removeOldVersions(env: AppEnv["Bindings"], seq: number, kind: string) {
+  // bản dự phòng giữ lại: xóa là mất hẳn trong khi cloud chưa biết; khi dữ liệu về cloud, lần upload sau sẽ dọn
+  if (env.KEEP_OLD_FILES) return;
   const { results } = await env.DB.prepare("SELECT id, dropbox_path FROM asset_files WHERE asset_seq = ? AND kind = ? AND is_current = 0")
     .bind(seq, kind)
     .all<{ id: number; dropbox_path: string }>();

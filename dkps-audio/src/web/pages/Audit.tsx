@@ -14,6 +14,7 @@ const ACTION_LABEL: Record<string, string> = {
   frame_save: "Sửa khung tham khảo", frame_delete: "Xóa khung tham khảo",
   channel_create: "Thêm kênh", channel_update: "Sửa kênh", storage_test: "Thử Dropbox",
   form_etere: "Nhập mã Etere", device_register: "Đăng ký máy đối tác", device_remove: "Gỡ máy đối tác",
+  backup_return: "Trả dữ liệu từ máy dự phòng",
 };
 
 export default function Audit() {

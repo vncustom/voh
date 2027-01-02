@@ -2,6 +2,7 @@
 
 Ứng dụng chạy hoàn toàn trên Cloudflare (Worker + D1) và lưu file mp3 / kịch bản vào Dropbox cá nhân của bạn.
 Tài liệu này dành cho người quản trị (`lyhan`). Cài đặt ban đầu xem `README.md`.
+Khi Cloudflare gặp sự cố: [hướng dẫn người trực bản dự phòng](nguoi-truc-du-phong.md).
 
 ## 1. Tổng quan nhanh
 
@@ -20,6 +21,7 @@ Tài liệu này dành cho người quản trị (`lyhan`). Cài đặt ban đ�
 | `PASSWORD_PEPPER` | trộn vào mật khẩu trước khi băm. **Đặt một lần rồi không đổi**: đổi hoặc xóa là mọi mật khẩu riêng hết dùng được, phải reset |
 | `DROPBOX_APP_KEY`, `DROPBOX_APP_SECRET`, `DROPBOX_REFRESH_TOKEN` | kết nối Dropbox |
 | `SPIKE_KEY` | chỉ cho trang thử nghiệm M0 `/spike`. **Nên xóa** sau khi upload đã chạy ổn (mục 6) |
+| `SYNC_KEY` | cho bản dự phòng tại đài đọc dữ liệu và trả dữ liệu về. Giữ như mật khẩu; xóa = tắt đồng bộ (`local/README.md`) |
 
 Không bao giờ gửi các giá trị này qua chat/email, không đưa vào git.
 
@@ -43,7 +45,8 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))" |
 ```
 
 Quay lại bản trước nếu bản mới lỗi: Cloudflare Dashboard → Workers & Pages → `dkps-audio` → **Deployments** → chọn bản cũ → **Rollback**.
-(Rollback không hoàn tác migration D1; vì vậy migration luôn chỉ thêm cột/bảng, không xóa.)
+(Rollback không hoàn tác migration D1; vì vậy migration luôn chỉ thêm cột/bảng, không xóa. Riêng `0013` còn thêm trigger
+trên các bảng đang ghi: cách gỡ xem mục **Đồng bộ** trong `local/README.md`.)
 
 ## 3. Quản lý người dùng
 
@@ -148,6 +151,8 @@ Có **3 lớp**, từ dễ đến đầy đủ:
    npx wrangler d1 time-travel restore dkps-audio --timestamp=2026-12-25T08:00:00Z
    ```
    Đây là cách chính khi lỡ xóa/sửa nhầm dữ liệu. **Thao tác này ghi đè dữ liệu hiện tại** — chạy `info` trước và ghi lại mã bookmark hiện tại để quay lại nếu cần.
+   Khôi phục xong chạy ngay `npm run db:migrate:remote`: mốc cũ hơn bản dự phòng thì mất bảng `sync_lock`, mọi thao tác ghi
+   sẽ lỗi khi còn secret `SYNC_KEY`.
 3. **Xuất toàn bộ D1 ra file** (làm trước các thay đổi lớn, hoặc mỗi tháng một lần):
    ```powershell
    npm run db:backup

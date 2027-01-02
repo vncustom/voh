@@ -8,6 +8,9 @@ export interface Env extends DropboxEnv {
   DEFAULT_PASSWORD?: string; // mật khẩu mặc định cho user chưa đặt mật khẩu (bắt buộc đổi ngay lần đầu)
   PASSWORD_PEPPER?: string; // trộn vào mật khẩu trước khi băm; đổi/mất = mọi người phải đặt lại mật khẩu
   SPIKE_KEY: string; // chỉ dùng cho M0; xóa sau khi chốt phương án upload
+  SYNC_KEY?: string; // khóa cho bản dự phòng tại đài kéo và trả dữ liệu (/api/sync/v1); chưa đặt = tắt
+  KEEP_OLD_FILES?: string; // chỉ bản dự phòng local đặt: không xóa bản cũ trên Dropbox (cloud còn đang trỏ tới)
+  SSO_LOGIN?: string; // chỉ bản dự phòng local đặt: đăng nhập bằng HTV SSO nên không bắt đổi mật khẩu
 }
 
 export const ROLES = ["admin", "bien_tap_audio", "ban_phu_trach", "mod", "sua_khung"] as const; // ban_phu_trach: "Duyệt nội dung"; mod: nhập mã Etere, upload, duyệt mọi bước; sua_khung: sửa khung tham khảo

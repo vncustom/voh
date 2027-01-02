@@ -13,6 +13,12 @@
     "db:migrate:remote": "wrangler d1 migrations apply dkps-audio --remote",
     "db:backup": "node scripts/backup-d1.mjs",
     "smoke": "node scripts/smoke.mjs",
+    "local:build": "vite build -c local/vite.web.config.ts && vite build -c local/vite.server.config.ts",
+    "local:start": "node dist-local/server/main.js",
+    "local:check": "node local/check.mjs",
+    "local:test": "vite build -c local/vite.server.config.ts && node --test local/test/local.test.mjs local/test/sync.test.mjs local/test/backup.test.mjs local/test/return.test.mjs local/test/check.test.mjs",
+    "local:test-sql": "vite build -c local/vite.server.config.ts && node --test local/test/sqlserver.test.mjs",
+    "local:typecheck": "tsc -p local/tsconfig.json --noEmit",
     "cf-typegen": "wrangler types"
   },
   "dependencies": {
@@ -26,6 +32,7 @@
     "antd": "^6.7.4",
     "dayjs": "^1.11.23",
     "hono": "^5.0.4",
+    "mssql": "^12.8.10",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.8"

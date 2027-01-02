@@ -2,7 +2,9 @@
 
 Ngày lập: 02/01/2027. Đã chốt các lựa chọn ở mục 2.
 
-**Tiến độ** (xem [`../local/README.md`](../local/README.md)):
+**Tiến độ** (xem [`../local/README.md`](../local/README.md), [nhật ký 02/01/2027](nhat-ky-2027-01-02.md)):
+
+- **02/01/2027: phần Cloudflare (`0013`, `0014`) đã triển khai production.** Các dòng "chưa triển khai" bên dưới là trạng thái lúc xong từng giai đoạn.
 
 - Giai đoạn 1 xong trên máy thử; đăng nhập mới thử với SSO giả.
 - Giai đoạn 2 đã viết và thử trên máy (test tự động, Worker chạy trên D1 giả lập). Chưa triển khai lên Cloudflare; chưa chạy thử trên SQL Server thật.

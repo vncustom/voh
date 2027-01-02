@@ -3,8 +3,8 @@
 Chạy đúng code `src/worker` và `src/web` trên Node, SQLite thay D1, đăng nhập HTV SSO thay mật khẩu.
 Kế hoạch đầy đủ: [`../docs/plan-du-phong-local.md`](../docs/plan-du-phong-local.md).
 
-**Xong giai đoạn 1–5 phần code, chưa dùng cho người dùng thật:** chưa triển khai lên Cloudflare, chưa cài lên
-`10.1.1.211`.
+**Xong giai đoạn 1–5 phần code, chưa dùng cho người dùng thật:** phần Cloudflare đã triển khai ngày 02/01/2027; chưa đặt
+`SYNC_KEY`, chưa cài lên `10.1.1.211`.
 
 Người trực đọc: [`../docs/nguoi-truc-du-phong.md`](../docs/nguoi-truc-du-phong.md).
 
